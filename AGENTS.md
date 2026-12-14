@@ -1,5 +1,7 @@
 # TRUE Gym · Guía para la próxima IA
 
+**Antigravity:** continúa con la [orden de Android y avatar 3D](ANTIGRAVITY.md).
+
 Actualización del 14 de diciembre de 2026, RC3. Lee este archivo antes de cambiar código. El primer objetivo es comprobar una instalación limpia en Android y recuperar el historial desde el PC. En paralelo se puede producir el primer clip del avatar.
 
 ## Acuerdos del proyecto

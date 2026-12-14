@@ -1,0 +1,119 @@
+{
+  "description": "Casos verificables para shared/logic/summary.ts (summarizeWorkout, rulesVersion 2). 'expect' es un subconjunto: cada clave debe coincidir exactamente.",
+  "cases": [
+    {
+      "name": "roles mezclados: calentamiento, aproximación, efectivas, descendente, fallida, omitida y dudosa",
+      "input": {
+        "startedAt": "2026-12-01T10:00:00.000Z",
+        "endedAt": "2026-12-01T11:10:00.000Z",
+        "pausedSeconds": 300,
+        "plannedSets": 4,
+        "previous": null,
+        "feelings": { "energy": 7, "fatigue": 5, "difficulty": 6 },
+        "warmupSeconds": 480,
+        "cooldownSeconds": 300,
+        "notes": "Buena sesión",
+        "discomfort": false,
+        "sets": [
+          { "id": "s1", "exerciseId": "e1", "setType": "warmup", "warmupKind": "general", "reps": 10, "weightKg": 20, "effectiveLoadKg": 20, "completed": true, "verificationStatus": "verified" },
+          { "id": "s2", "exerciseId": "e1", "setType": "warmup", "warmupKind": "approach", "reps": 4, "weightKg": 40, "effectiveLoadKg": 40, "completed": true, "verificationStatus": "verified" },
+          { "id": "s3", "exerciseId": "e1", "setType": "normal", "reps": 10, "weightKg": 60, "effectiveLoadKg": 60, "completed": true, "verificationStatus": "verified", "restSeconds": 90 },
+          { "id": "s4", "exerciseId": "e1", "setType": "normal", "reps": 8, "weightKg": 60, "effectiveLoadKg": 60, "completed": true, "verificationStatus": "verified", "restSeconds": 120 },
+          { "id": "s5", "exerciseId": "e1", "setType": "drop", "reps": 8, "weightKg": 40, "effectiveLoadKg": 40, "completed": true, "verificationStatus": "verified" },
+          { "id": "s6", "exerciseId": "e1", "setType": "failed_attempt", "reps": 0, "weightKg": 70, "effectiveLoadKg": 70, "completed": true, "verificationStatus": "verified" },
+          { "id": "s7", "exerciseId": "e1", "setType": "skipped", "reps": null, "weightKg": null, "effectiveLoadKg": null, "completed": false, "verificationStatus": "verified" },
+          { "id": "s8", "exerciseId": "e1", "setType": "normal", "reps": 8, "weightKg": 60, "effectiveLoadKg": 60, "completed": true, "verificationStatus": "suspect" },
+          { "id": "s9", "exerciseId": "e1", "setType": "normal", "reps": 8, "weightKg": 60, "effectiveLoadKg": 60, "completed": false, "verificationStatus": "verified" }
+        ]
+      },
+      "expect": {
+        "rulesVersion": 2,
+        "durationSeconds": 3900,
+        "completedSets": 4,
+        "effectiveSets": 4,
+        "totalReps": 34,
+        "validVolumeKg": 1400,
+        "excludedFromStats": 1,
+        "excludedVolumeKg": 480,
+        "warmupSets": 1,
+        "approachSets": 1,
+        "dropSets": 1,
+        "failedAttempts": 1,
+        "skippedSets": 1,
+        "exercisesCompleted": 1,
+        "routineCompliance": 1,
+        "timing": { "totalSeconds": 3900, "warmupSeconds": 480, "workSeconds": 3120, "restSeconds": 210, "cooldownSeconds": 300, "pausedSeconds": 300 },
+        "notes": "Buena sesión",
+        "discomfort": false
+      }
+    },
+    {
+      "name": "peso corporal sin carga conocida y sin rutina",
+      "input": {
+        "startedAt": "2026-12-02T10:00:00.000Z",
+        "endedAt": "2026-12-02T10:30:00.000Z",
+        "pausedSeconds": 0,
+        "plannedSets": null,
+        "previous": null,
+        "feelings": { "energy": null, "fatigue": null, "difficulty": null },
+        "sets": [
+          { "id": "b1", "exerciseId": "dips", "setType": "normal", "reps": 12, "weightKg": null, "effectiveLoadKg": null, "completed": true, "verificationStatus": "verified" },
+          { "id": "b2", "exerciseId": "curl", "setType": "failure", "reps": 10, "weightKg": 12.5, "effectiveLoadKg": 25, "completed": true, "verificationStatus": "verified" }
+        ]
+      },
+      "expect": {
+        "durationSeconds": 1800,
+        "completedSets": 2,
+        "totalReps": 22,
+        "validVolumeKg": 250,
+        "excludedFromStats": 1,
+        "excludedVolumeKg": 0,
+        "exercisesCompleted": 2,
+        "routineCompliance": null,
+        "timing": { "totalSeconds": 1800, "warmupSeconds": null, "workSeconds": 1800, "restSeconds": null, "cooldownSeconds": null, "pausedSeconds": 0 }
+      }
+    },
+    {
+      "name": "comparación con la sesión equivalente anterior y cumplimiento redondeado",
+      "input": {
+        "startedAt": "2026-12-08T10:00:00.000Z",
+        "endedAt": "2026-12-08T11:00:00.000Z",
+        "pausedSeconds": 0,
+        "plannedSets": 21,
+        "previous": {
+          "workoutId": "w-prev",
+          "sets": [
+            { "id": "p1", "exerciseId": "e1", "setType": "normal", "reps": 10, "weightKg": 50, "effectiveLoadKg": 50, "completed": true, "verificationStatus": "verified" },
+            { "id": "p2", "exerciseId": "e1", "setType": "warmup", "reps": 10, "weightKg": 20, "effectiveLoadKg": 20, "completed": true, "verificationStatus": "verified" }
+          ]
+        },
+        "feelings": { "energy": 8, "fatigue": 4, "difficulty": 7 },
+        "sets": [
+          { "id": "c1", "exerciseId": "e1", "setType": "normal", "reps": 10, "weightKg": 52.5, "effectiveLoadKg": 52.5, "completed": true, "verificationStatus": "verified" }
+        ]
+      },
+      "expect": {
+        "validVolumeKg": 525,
+        "routineCompliance": 0.05,
+        "comparison": { "previousWorkoutId": "w-prev", "previousVolumeKg": 500, "volumeDeltaKg": 25, "previousReps": 10, "repsDelta": 0 }
+      }
+    }
+  ],
+  "records": {
+    "description": "bestRecords: nunca usa calentamiento, aproximación, fallidas ni series no verificadas; asistidos usan carga neta; 1RM sólo 1–12 reps.",
+    "sets": [
+      { "id": "r1", "exerciseId": "press", "setType": "normal", "reps": 5, "weightKg": 80, "effectiveLoadKg": 80, "completed": true, "verificationStatus": "verified" },
+      { "id": "r2", "exerciseId": "press", "setType": "failed_attempt", "reps": 1, "weightKg": 100, "effectiveLoadKg": 100, "completed": true, "verificationStatus": "verified" },
+      { "id": "r3", "exerciseId": "press", "setType": "warmup", "warmupKind": "approach", "reps": 2, "weightKg": 90, "effectiveLoadKg": 90, "completed": true, "verificationStatus": "verified" },
+      { "id": "r4", "exerciseId": "press", "setType": "normal", "reps": 15, "weightKg": 60, "effectiveLoadKg": 60, "completed": true, "verificationStatus": "verified" },
+      { "id": "r5", "exerciseId": "fondos", "setType": "normal", "reps": 8, "weightKg": 25, "effectiveLoadKg": 52, "completed": true, "verificationStatus": "verified", "loadType": "assisted" }
+    ],
+    "expect": [
+      { "exerciseId": "press", "recordType": "max_weight", "value": 80, "setId": "r1" },
+      { "exerciseId": "press", "recordType": "max_reps", "value": 15, "setId": "r4" },
+      { "exerciseId": "press", "recordType": "max_volume_set", "value": 900, "setId": "r4" },
+      { "exerciseId": "press", "recordType": "est_1rm", "value": 93.33, "setId": "r1" },
+      { "exerciseId": "fondos", "recordType": "max_weight", "value": 52, "setId": "r5" }
+    ]
+  }
+}

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>TRUE Gym · Servidor</title>
+<style>
+  :root { --bg:#0b0d0a; --panel:#141811; --panel2:#1b2017; --line:#2a3124; --text:#e8eee2; --muted:#9aa58f; --lime:#c4ff3a; --lime-d:#9bd11f; --warn:#ffb547; --err:#ff6b5e; --ok:#6be38a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:16px 24px; border-bottom:1px solid var(--line); background:#0e110c; position:sticky; top:0; z-index:2; }
+  header h1 { margin:0; font-size:18px; letter-spacing:.5px; }
+  header h1 b { color:var(--lime); }
+  .pill { padding:3px 10px; border-radius:999px; font-size:12px; border:1px solid var(--line); color:var(--muted); }
+  .pill.ok { color:var(--bg); background:var(--lime); border-color:var(--lime); font-weight:600; }
+  .pill.bad { color:#fff; background:var(--err); border-color:var(--err); }
+  main { padding:20px 24px 60px; display:grid; gap:16px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); max-width:1400px; margin:0 auto; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { margin:0 0 12px; font-size:13px; text-transform:uppercase; letter-spacing:1.2px; color:var(--lime); }
+  dl { display:grid; grid-template-columns: 1fr auto; gap:6px 12px; margin:0; }
+  dt { color:var(--muted); }
+  dd { margin:0; text-align:right; font-variant-numeric: tabular-nums; word-break:break-all; }
+  .big { font-size:26px; font-weight:700; color:var(--lime); }
+  button { background:var(--lime); color:#0b0d0a; border:0; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; font-size:13px; }
+  button.ghost { background:transparent; color:var(--lime); border:1px solid var(--lime-d); }
+  button.danger { background:transparent; color:var(--err); border:1px solid var(--err); }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  th { color:var(--muted); font-weight:500; }
+  code, .mono { font-family: ui-monospace, Consolas, monospace; font-size:12px; }
+  .muted { color:var(--muted); }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .err { color:var(--err); }
+  #qrBox { display:none; margin-top:12px; gap:16px; align-items:center; flex-wrap:wrap; }
+  #qrBox .qr { background:#fff; padding:8px; border-radius:10px; width:240px; height:240px; }
+  #qrBox .qr svg { width:100%; height:100%; }
+  .code { font:700 28px/1 ui-monospace, Consolas, monospace; letter-spacing:3px; color:var(--lime); }
+  #login { max-width:520px; margin:80px auto; }
+  input { background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:8px 10px; width:100%; }
+  .scroll { max-height:340px; overflow:auto; }
+  .note { font-size:12px; color:var(--muted); margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><b>TRUE</b> Gym · Servidor</h1>
+  <span id="state" class="pill">conectando…</span>
+  <span id="updated" class="muted" style="margin-left:auto;font-size:12px"></span>
+</header>
+
+<div id="login" hidden>
+  <section>
+    <h2>Acceso al panel</h2>
+    <p class="muted">Abre el panel con <code>server-tools\Open-TrueGymPanel.ps1</code> (pasa la clave automáticamente) o pega aquí la clave de <code>backend\data\server\admin.key</code>.</p>
+    <input id="keyInput" type="password" autocomplete="off" placeholder="Clave de administración">
+    <div class="row"><button id="keyBtn">Entrar</button></div>
+  </section>
+</div>
+
+<main id="app" hidden>
+  <section>
+    <h2>Servidor</h2>
+    <dl id="srv"></dl>
+  </section>
+  <section>
+    <h2>Direcciones</h2>
+    <dl id="net"></dl>
+    <div class="row"><button class="ghost" id="connBtn">Comprobar conectividad</button></div>
+    <div id="conn" class="note"></div>
+  </section>
+  <section>
+    <h2>Base de datos</h2>
+    <dl id="db"></dl>
+  </section>
+
+  <section>
+    <h2>Vincular teléfono</h2>
+    <p class="muted" style="margin:0">Genera un código de un solo uso. Escanéalo con la app TRUE Gym en el teléfono conectado a la misma red.</p>
+    <div class="row">
+      <button id="pairBtn">Generar QR</button>
+      <button class="ghost" id="manualBtn">Sólo código manual</button>
+      <button class="danger" id="cancelPairBtn">Invalidar códigos</button>
+    </div>
+    <div id="qrBox">
+      <div class="qr" id="qr"></div>
+      <div>
+        <div class="muted">Código manual</div>
+        <div class="code" id="code"></div>
+        <div class="muted" style="margin-top:8px">URL LAN: <span class="mono" id="qrUrl"></span></div>
+        <div style="margin-top:8px">Caduca en <b id="countdown"></b></div>
+        <div id="pairState" style="margin-top:8px"></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Dispositivos</h2>
+    <div class="scroll"><table><thead><tr><th>Nombre</th><th>Última sync</th><th></th></tr></thead><tbody id="devices"></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Copias de seguridad</h2>
+    <dl id="bk"></dl>
+    <div class="row"><button id="backupBtn">Crear copia</button><button class="ghost" id="verifyBtn">Verificar última</button></div>
+    <div id="bkMsg" class="note"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Biblioteca multimedia</h2>
+    <dl id="media" style="max-width:520px"></dl>
+    <div class="row"><button class="ghost" id="scanBtn">Reinventariar (SHA-256)</button></div>
+    <div id="scanMsg" class="note"></div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Recurso</th><th>Ejercicio / movimiento</th><th>Estado</th><th>Licencia</th><th>Tamaño</th><th></th></tr></thead><tbody id="mediaList"></tbody></table></div>
+  </section>
+
+  <section class="wide">
+    <h2>Errores recientes</h2>
+    <div class="scroll"><table><thead><tr><th>Fecha</th><th>Superficie</th><th>Ruta</th><th>Mensaje</th></tr></thead><tbody id="events"></tbody></table></div>
+  </section>
+</main>
+<script src="/server/panel.js"></script>
+</body>
+</html>

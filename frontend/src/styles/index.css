@@ -1,0 +1,165 @@
+@import "tailwindcss";
+@import "../design-system/tokens.css";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--tg-bg);
+    color: var(--tg-text);
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-color: var(--tg-border);
+  }
+
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Scrollbar sutil */
+::-webkit-scrollbar {
+  width: 3px;
+  height: 3px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--tg-border);
+  border-radius: 9999px;
+}
+
+/* Hide horizontal scrollbar on clean mobile strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Microanimaciones discretas respetando reduced motion */
+@keyframes tgFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tgPop {
+  0% {
+    transform: scale(0.92);
+  }
+  55% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes tgPulseRing {
+  0% {
+    box-shadow: 0 0 0 0 var(--tg-accent-border);
+  }
+  70% {
+    box-shadow: 0 0 0 11px rgba(196, 255, 67, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(196, 255, 67, 0);
+  }
+}
+
+.animate-tg-fade {
+  animation: tgFadeUp 220ms var(--tg-ease) both;
+}
+
+.animate-tg-pop {
+  animation: tgPop 240ms var(--tg-ease) both;
+}
+
+.animate-tg-pulse {
+  animation: tgPulseRing 1.9s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-tg-fade,
+  .animate-tg-pop,
+  .animate-tg-pulse {
+    animation: none !important;
+  }
+}
+
+:root[data-reduced-motion='true'] .animate-tg-fade,
+:root[data-reduced-motion='true'] .animate-tg-pop,
+:root[data-reduced-motion='true'] .animate-tg-pulse {
+  animation: none !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* Contenedor móvil optimizado para 360-430px */
+.tg-app-shell {
+  width: 100%;
+  max-width: 480px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  position: relative;
+  background-color: var(--tg-bg);
+  color: var(--tg-text);
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-width: 520px) {
+  .tg-app-shell {
+    border-left: 1px solid var(--tg-border-subtle);
+    border-right: 1px solid var(--tg-border-subtle);
+  }
+}
+
+.pb-nav {
+  padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + 26px);
+}
+
+.pt-safe {
+  padding-top: calc(var(--safe-top) + 12px);
+}
+
+/* Superficie heroica editorial con textura técnica sutil */
+.tg-hero-surface {
+  background:
+    radial-gradient(120% 90% at 100% 0%, var(--tg-accent-soft) 0%, transparent 62%),
+    linear-gradient(160deg, var(--tg-surface-2) 0%, var(--tg-surface) 100%);
+  border: 1px solid var(--tg-accent-border);
+  box-shadow: var(--tg-shadow-card);
+}

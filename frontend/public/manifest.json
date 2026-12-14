@@ -1,0 +1,19 @@
+{
+  "name": "TRUE Gym",
+  "short_name": "TRUE Gym",
+  "description": "Entrenamiento de fuerza, seguimiento corporal y progresión deportiva offline-first.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0D0F",
+  "theme_color": "#0B0D0F",
+  "orientation": "portrait",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

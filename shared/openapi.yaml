@@ -1,0 +1,1610 @@
+openapi: 3.1.0
+info:
+  title: TRUE Gym API
+  version: 1.2.0
+  description: |
+    Contrato compartido entre el backend (Fastify + SQLite) y el frontend Android de TRUE Gym.
+
+    RC3 (1.2.0): servidor real en el PC con superficies local/LAN(HTTPS)/remota, vinculación por QR,
+    sincronización inicial y biblioteca multimedia. Detalle y formato exacto del QR en shared/RC3_CONTRACT.md.
+
+    Convenciones (ver shared/README.md):
+    - JSON en camelCase. Identificadores UUID (v4 o v7) generables en el cliente.
+    - Fechas ISO 8601. Timestamps en UTC (`2026-12-14T13:40:00.000Z`). Fechas de calendario `YYYY-MM-DD`.
+    - Zona horaria configurable en preferencias (por defecto `America/Bogota`).
+    - Pesos: se conserva `weightValue` + `weightUnit` (kg|lb) tal como se introdujo y `weightKg`
+      normalizado sin redondear (1 lb = 0.45359237 kg). Distancias en metros, duraciones en segundos.
+    - Éxito: `{ "data": ..., "meta": {...} }`. Error: `{ "error": { "code", "message", "details": [] } }`.
+    - Toda entidad sincronizable tiene `version`, `createdAt`, `updatedAt`, `deletedAt` (eliminación lógica).
+    - Autenticación: `Authorization: Bearer <accessToken>` salvo en /health y /auth/*.
+
+    v1.1 (Release 1): cambios aditivos, compatibles con la APK 1.0. Reglas y ejemplos en shared/RELEASE_1_CONTRACT.md.
+    Límites de cuerpo: 2 MB por defecto; 10 MB en /sync/push; 20 MB en /imports/hevy/preview; 8 MB en imágenes
+    (se comprueba la firma JPEG/PNG/WebP, no sólo Content-Type). Los registros del catálogo global (userId null) son de sólo lectura (403).
+  license:
+    name: Privado
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Servidor local en el PC Windows
+  - url: '{publicUrl}/api/v1'
+    description: URL remota opcional (p. ej. ngrok gratuito, configurada manualmente)
+    variables:
+      publicUrl:
+        default: https://example.ngrok-free.app
+security:
+  - bearerAuth: []
+tags:
+  - name: Sistema
+  - name: Auth
+  - name: Perfil
+  - name: Catálogo
+  - name: Gimnasios
+  - name: Rutinas
+  - name: Entrenamientos
+  - name: Progreso
+  - name: Estadísticas
+  - name: Pesos
+  - name: Importación
+  - name: Sincronización
+  - name: Rotación
+  - name: Copias
+  - name: Calentamiento
+  - name: Progresión
+  - name: Exportación
+
+paths:
+  /health:
+    get:
+      tags: [Sistema]
+      security: []
+      summary: Estado del servidor
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthEnvelope'
+              example:
+                data: { status: ok, version: 0.1.0, apiVersion: v1, serverTime: '2026-12-14T13:40:00.000Z', timezone: America/Bogota, dbSchemaVersion: 1 }
+                meta: {}
+
+  /credits:
+    get:
+      tags: [Sistema]
+      security: []
+      summary: Créditos y atribuciones obligatorias (RepDB)
+      responses:
+        '200': { $ref: '#/components/responses/List' }
+
+  # ---------------------------------------------------------------- AUTH
+  /auth/pair:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Vincular un dispositivo con un código de emparejamiento
+      description: |
+        El código de 8 caracteres se genera en el PC con `npm run pair` (válido 10 minutos, un solo uso).
+        Si no existe usuario se crea uno vacío (sin datos personales). Devuelve tokens.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PairRequest' }
+            example: { pairingCode: 'K7Q2-M9XA', deviceId: 3f0c1e9a-3d4b-4b8e-9a51-0b5e8e1c2a11, deviceName: Pixel 8, platform: android }
+      responses:
+        '201': { description: Vinculado, content: { application/json: { schema: { $ref: '#/components/schemas/AuthTokensEnvelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Iniciar sesión con contraseña (opcional, sólo si el usuario la definió)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthTokensEnvelope' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Renovar tokens (rotación del refresh token, el anterior queda invalidado)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties: { refreshToken: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthTokensEnvelope' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/password:
+    put:
+      tags: [Auth]
+      summary: Definir o cambiar la contraseña del usuario (hash scrypt)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newPassword]
+              properties:
+                currentPassword: { type: string }
+                newPassword: { type: string, minLength: 8 }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revocar el refresh token actual
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+  /auth/devices:
+    get:
+      tags: [Auth]
+      summary: Dispositivos vinculados
+      responses:
+        '200': { $ref: '#/components/responses/List' }
+  /auth/devices/{id}:
+    delete:
+      tags: [Auth]
+      summary: Revocar un dispositivo
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+
+  # ---------------------------------------------------------------- PERFIL
+  /profile:
+    get:
+      tags: [Perfil]
+      summary: Perfil del usuario (null si aún no hay onboarding)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ProfileEnvelope' } } } }
+    put:
+      tags: [Perfil]
+      summary: Crear o actualizar el perfil (onboarding)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileInput' }
+            example: { name: Usuario, heightCm: 178, goal: definicion, experience: intermedio, weeklyFrequency: 5 }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ProfileEnvelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /preferences:
+    get:
+      tags: [Perfil]
+      summary: Preferencias (se crean con valores por defecto si no existen)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PreferencesEnvelope' } } } }
+    put:
+      tags: [Perfil]
+      summary: Actualizar preferencias (parcial)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PreferencesInput' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PreferencesEnvelope' } } } }
+
+  # ---------------------------------------------------------------- CRUD GENÉRICO
+  /{resource}:
+    parameters:
+      - $ref: '#/components/parameters/Resource'
+    get:
+      tags: [Catálogo]
+      summary: Listar recursos
+      description: |
+        CRUD uniforme para todos los recursos sincronizables. Ver `Resource` para la lista y
+        el esquema de cada uno en `components/schemas`. Filtros: `updatedSince`, `includeDeleted`,
+        `limit` (≤500), `cursor` y filtros por campo `filter[campo]=valor` (sólo campos indexados documentados).
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: updatedSince, in: query, schema: { type: string, format: date-time } }
+        - { name: includeDeleted, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200': { $ref: '#/components/responses/List' }
+    post:
+      tags: [Catálogo]
+      summary: Crear (el cliente puede enviar su propio `id` UUID; reenviar el mismo id es idempotente)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object } } }
+      responses:
+        '201': { $ref: '#/components/responses/Item' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /{resource}/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Resource'
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Catálogo]
+      summary: Obtener por id
+      responses:
+        '200': { $ref: '#/components/responses/Item' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [Catálogo]
+      summary: 'Actualización parcial con control optimista (`If-Match: <version>` o campo `version`)'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object } } }
+      responses:
+        '200': { $ref: '#/components/responses/Item' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Catálogo]
+      summary: Eliminación lógica (marca `deletedAt`)
+      responses:
+        '200': { $ref: '#/components/responses/Item' }
+
+  /exercises/search:
+    get:
+      tags: [Catálogo]
+      summary: Buscar ejercicios por nombre o alias (insensible a tildes)
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: muscleId, in: query, schema: { type: string, format: uuid } }
+        - { name: equipmentId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200': { $ref: '#/components/responses/List' }
+  /exercises/{id}/detail:
+    get:
+      tags: [Catálogo]
+      summary: Ejercicio con músculos, variantes, sustituciones, preferencia e historial resumido
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { $ref: '#/components/responses/Item' }
+
+  /routines/{id}/full:
+    get:
+      tags: [Rutinas]
+      summary: Rutina completa (días y ejercicios programados ordenados)
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/RoutineFullEnvelope' } } } }
+  /routines/{id}/duplicate:
+    post:
+      tags: [Rutinas]
+      summary: Duplicar rutina con días y ejercicios
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { name: { type: string } } } } }
+      responses:
+        '201': { $ref: '#/components/responses/Item' }
+  /routines/{id}/reorder:
+    post:
+      tags: [Rutinas]
+      summary: Reordenar días o ejercicios de un día
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dayIds: { type: array, items: { type: string, format: uuid } }
+                routineDayId: { type: string, format: uuid }
+                exerciseIds: { type: array, items: { type: string, format: uuid }, description: ids de routine-exercises en el nuevo orden }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+  /routines/templates/personal:
+    post:
+      tags: [Rutinas]
+      summary: Importar la plantilla de la rutina personal inicial (idempotente)
+      responses:
+        '201': { $ref: '#/components/responses/Item' }
+
+  # ---------------------------------------------------------------- ENTRENAMIENTOS
+  /workouts/start:
+    post:
+      tags: [Entrenamientos]
+      summary: Iniciar sesión (libre o desde un día de rutina; copia los ejercicios activos)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string, format: uuid }
+                routineDayId: { type: string, format: uuid }
+                title: { type: string }
+                startedAt: { type: string, format: date-time }
+      responses:
+        '201': { $ref: '#/components/responses/Item' }
+  /workouts/active:
+    get:
+      tags: [Entrenamientos]
+      summary: Sesión en curso o pausada (para recuperar sesiones interrumpidas)
+      responses:
+        '200': { $ref: '#/components/responses/Item' }
+  /workouts/{id}/full:
+    get:
+      tags: [Entrenamientos]
+      summary: Entrenamiento con ejercicios y series
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { $ref: '#/components/responses/Item' }
+  /workouts/{id}/pause:
+    post: { tags: [Entrenamientos], summary: Pausar, parameters: [ { $ref: '#/components/parameters/Id' } ], responses: { '200': { $ref: '#/components/responses/Item' } } }
+  /workouts/{id}/resume:
+    post: { tags: [Entrenamientos], summary: Reanudar, parameters: [ { $ref: '#/components/parameters/Id' } ], responses: { '200': { $ref: '#/components/responses/Item' } } }
+  /workouts/{id}/finish:
+    post:
+      tags: [Entrenamientos]
+      summary: Finalizar y calcular resumen, récords y comparación
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                endedAt: { type: string, format: date-time }
+                energy: { type: integer, minimum: 1, maximum: 10 }
+                fatigue: { type: integer, minimum: 1, maximum: 10 }
+                difficulty: { type: integer, minimum: 1, maximum: 10 }
+                notes: { type: string }
+                discomfort: { type: boolean, description: 'v1.1. Molestia registrada: bloquea sugerencias de progresión de esa sesión' }
+                discomfortNotes: { type: string, maxLength: 2000 }
+                warmupSeconds: { type: integer, minimum: 0, maximum: 7200, description: 'v1.1. Tiempo de calentamiento (no cuenta como trabajo)' }
+                cooldownSeconds: { type: integer, minimum: 0, maximum: 7200 }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/WorkoutSummaryEnvelope' } } } }
+  /workouts/{id}/summary:
+    get:
+      tags: [Entrenamientos]
+      summary: 'v1.1. Resumen almacenado (null si el entrenamiento no ha terminado). Para recalcular: POST /workouts/{id}/recalculate'
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/WorkoutSummaryEnvelope' } } } }
+  /workouts/{id}/recalculate:
+    post:
+      tags: [Entrenamientos]
+      summary: Recalcular resumen tras editar un entrenamiento anterior
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/WorkoutSummaryEnvelope' } } } }
+
+  # ---------------------------------------------------------------- PESOS
+  /weights/convert:
+    post:
+      tags: [Pesos]
+      summary: Convertir kg/lb sin redondeo intermedio
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [value, from], properties: { value: { type: number }, from: { $ref: '#/components/schemas/WeightUnit' } } } } }
+      responses:
+        '200': { $ref: '#/components/responses/Item' }
+  /weights/barbell:
+    post:
+      tags: [Pesos]
+      summary: Carga total de barra + discos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BarbellInput' }
+            example: { bar: { value: 20, unit: kg }, platesPerSide: [ { value: 20, unit: kg }, { value: 5, unit: kg } ] }
+      responses:
+        '200': { $ref: '#/components/responses/Item' }
+  /weights/load:
+    post:
+      tags: [Pesos]
+      summary: Calcular carga efectiva de una serie (mancuernas, asistido, lastre, máquina…)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LoadInput' } } }
+      responses:
+        '200': { $ref: '#/components/responses/Item' }
+  /weights/suggest:
+    post:
+      tags: [Pesos]
+      summary: Sugerir un peso disponible de una escala configurada (nunca inventa valores)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetKg]
+              properties:
+                targetKg: { type: number }
+                weightScaleId: { type: string, format: uuid }
+                values: { type: array, items: { type: number } }
+                unit: { $ref: '#/components/schemas/WeightUnit' }
+                direction: { type: string, enum: [nearest, up, down], default: nearest }
+      responses:
+        '200': { $ref: '#/components/responses/Item' }
+
+  # ---------------------------------------------------------------- ESTADÍSTICAS
+  /stats/overview:
+    get:
+      tags: [Estadísticas]
+      summary: Resumen general (entrenamientos, volumen, frecuencia, cumplimiento)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /stats/exercises/{id}:
+    get:
+      tags: [Estadísticas]
+      summary: Historial de cargas, repeticiones y 1RM estimado (Epley) de un ejercicio
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /stats/records:
+    get:
+      tags: [Estadísticas]
+      summary: Récords personales vigentes (sólo series verificadas)
+      responses: { '200': { $ref: '#/components/responses/List' } }
+  /stats/weekly-volume:
+    get:
+      tags: [Estadísticas]
+      summary: Volumen semanal válido por grupo muscular
+      parameters:
+        - { name: weeks, in: query, schema: { type: integer, default: 12 } }
+      responses: { '200': { $ref: '#/components/responses/List' } }
+  /stats/bodyweight:
+    get:
+      tags: [Estadísticas]
+      summary: Peso corporal con promedio móvil de 7 días
+      responses: { '200': { $ref: '#/components/responses/List' } }
+  /stats/phases:
+    get:
+      tags: [Estadísticas]
+      summary: Comparación entre etapas de entrenamiento
+      responses: { '200': { $ref: '#/components/responses/List' } }
+
+  # ---------------------------------------------------------------- IMPORTACIÓN
+  /imports/hevy/preview:
+    post:
+      tags: [Importación]
+      summary: Analizar CSV de Hevy y crear vista previa (no escribe entrenamientos)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                workoutCsv: { type: string, description: Contenido de workout_data.csv }
+                measurementCsv: { type: string, description: Contenido de measurement_data.csv }
+                fileName: { type: string }
+          text/csv:
+            schema: { type: string }
+      responses:
+        '201': { description: Vista previa, content: { application/json: { schema: { $ref: '#/components/schemas/ImportPreviewEnvelope' } } } }
+        '409': { description: El mismo archivo ya fue importado (DUPLICATE_IMPORT) }
+  /imports/{id}:
+    get:
+      tags: [Importación]
+      summary: Estado, estadísticas y problemas de una importación
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /imports/{id}/mapping:
+    put:
+      tags: [Importación]
+      summary: Asociar manualmente nombres de Hevy a ejercicios y resolver series sospechosas
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                exerciseMapping:
+                  type: object
+                  additionalProperties: { type: string, format: uuid }
+                  description: nombre en Hevy → exerciseId
+                exerciseUnits:
+                  type: object
+                  additionalProperties: { $ref: '#/components/schemas/WeightUnit' }
+                  description: nombre en Hevy → unidad real de la máquina (los valores originales se conservan)
+                issueResolutions:
+                  type: object
+                  additionalProperties: { type: string, enum: [accept, reject, pending, as_lb] }
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /imports/{id}/commit:
+    post:
+      tags: [Importación]
+      summary: Confirmar la importación
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /imports/{id}/cancel:
+    post:
+      tags: [Importación]
+      summary: Cancelar una vista previa
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /imports/{id}/undo:
+    post:
+      tags: [Importación]
+      summary: Deshacer una importación confirmada (eliminación lógica de lo importado)
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+
+  # ---------------------------------------------------------------- SYNC
+  /sync/push:
+    post:
+      tags: [Sincronización]
+      summary: Enviar operaciones locales (idempotente por opId)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SyncPushRequest' }
+      responses:
+        '200': { description: Resultados por operación, content: { application/json: { schema: { $ref: '#/components/schemas/SyncPushEnvelope' } } } }
+  /sync/pull:
+    get:
+      tags: [Sincronización]
+      summary: Obtener cambios del servidor desde un cursor
+      parameters:
+        - { name: cursor, in: query, schema: { type: string }, description: 'Cursor opaco devuelto por el pull anterior ("0" o vacío = desde el principio)' }
+        - { name: limit, in: query, schema: { type: integer, default: 500, maximum: 2000 } }
+      responses:
+        '200': { description: Cambios, content: { application/json: { schema: { $ref: '#/components/schemas/SyncPullEnvelope' } } } }
+  /sync/status:
+    get:
+      tags: [Sincronización]
+      summary: Estado de sincronización del dispositivo
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /sync/conflicts:
+    get:
+      tags: [Sincronización]
+      summary: Conflictos sin resolver
+      responses: { '200': { $ref: '#/components/responses/List' } }
+  /sync/conflicts/{id}/resolve:
+    post:
+      tags: [Sincronización]
+      summary: Resolver conflicto (keep_server | use_client | merged)
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resolution]
+              properties:
+                resolution: { type: string, enum: [keep_server, use_client, merged] }
+                data: { type: object, description: Requerido si resolution=merged }
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+
+  # ---------------------------------------------------------------- ROTACIÓN
+  /rotations/generate:
+    post:
+      tags: [Rotación]
+      summary: Generar (o regenerar) una propuesta determinista de ciclo
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RotationGenerateRequest' } } }
+      responses: { '201': { $ref: '#/components/responses/Item' } }
+  /rotations/current:
+    get:
+      tags: [Rotación]
+      summary: Ciclo aplicado vigente (estable entre aperturas)
+      parameters:
+        - { name: routineId, in: query, required: true, schema: { type: string, format: uuid } }
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /rotations/{id}/apply:
+    post:
+      tags: [Rotación]
+      summary: Aplicar una propuesta
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /rotations/substitute:
+    post:
+      tags: [Rotación]
+      summary: Pedir sustitución puntual de un ejercicio indicando el motivo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [exerciseId, reason]
+              properties:
+                exerciseId: { type: string, format: uuid }
+                reason: { $ref: '#/components/schemas/SubstitutionReason' }
+                availableEquipmentIds: { type: array, items: { type: string, format: uuid } }
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+
+  # ---------------------------------------------------------------- ROTACIÓN 2.0 (v1.1)
+  /rotations/{id}/weeks/{week}/regenerate:
+    post:
+      tags: [Rotación]
+      summary: Regenerar una sola semana no bloqueada (las demás semanas y la rutina original no cambian)
+      parameters: [ { $ref: '#/components/parameters/Id' }, { name: week, in: path, required: true, schema: { type: integer, minimum: 1 } } ]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { variant: { type: integer, minimum: 0 } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Item' }, '400': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+  /rotations/{id}/weeks/{week}/lock:
+    post:
+      tags: [Rotación]
+      summary: Bloquear o desbloquear una semana (lockedWeeks)
+      parameters: [ { $ref: '#/components/parameters/Id' }, { name: week, in: path, required: true, schema: { type: integer, minimum: 1 } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [locked], properties: { locked: { type: boolean } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /rotations/usage:
+    get:
+      tags: [Rotación]
+      summary: Historial de uso por ejercicio (veces, última vez) y valoración vigente
+      parameters: [ { name: routineId, in: query, schema: { type: string, format: uuid } } ]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/RotationUsage' } }, meta: { type: object } } } } } } }
+
+  # ---------------------------------------------------------------- CALENTAMIENTO (v1.1)
+  /warmups/generate:
+    post:
+      tags: [Calentamiento]
+      summary: Generar plan de calentamiento o vuelta a la calma (vista previa; save=true lo guarda en warmup-plans)
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/WarmupGenerateRequest' } } } }
+      responses: { '200': { $ref: '#/components/responses/Item' }, '201': { $ref: '#/components/responses/Item' } }
+  /warmups/day/{routineDayId}:
+    get:
+      tags: [Calentamiento]
+      summary: Vista previa del plan para un día de rutina
+      parameters:
+        - { name: routineDayId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: mode, in: query, schema: { $ref: '#/components/schemas/WarmupMode' } }
+        - { name: kind, in: query, schema: { type: string, enum: [warmup, cooldown] } }
+        - { name: customSeconds, in: query, schema: { type: integer, minimum: 120, maximum: 1800 } }
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /warmup-sessions/start:
+    post:
+      tags: [Calentamiento]
+      summary: Iniciar sesión (idempotente por id). Las sesiones abiertas del mismo tipo pasan a abandoned
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string, format: uuid }
+                planId: { type: string, format: uuid }
+                plan: { type: object, properties: { steps: { type: array, items: { $ref: '#/components/schemas/WarmupStep' } } } }
+                kind: { type: string, enum: [warmup, cooldown] }
+                workoutId: { type: string, format: uuid }
+                startedAt: { type: string, format: date-time }
+      responses: { '201': { $ref: '#/components/responses/Item' } }
+  /warmup-sessions/active:
+    get:
+      tags: [Calentamiento]
+      summary: Sesión interrumpida recuperable (o null)
+      parameters: [ { name: kind, in: query, schema: { type: string, enum: [warmup, cooldown], default: warmup } } ]
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /warmup-sessions/{id}/steps/{stepId}:
+    post:
+      tags: [Calentamiento]
+      summary: Acción sobre un paso
+      parameters: [ { $ref: '#/components/parameters/Id' }, { name: stepId, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [done, skip, replace, repeat, undo] }
+                replacementSlug: { type: string, description: Requerido con action=replace }
+      responses: { '200': { $ref: '#/components/responses/Item' }, '409': { $ref: '#/components/responses/Error' } }
+  /warmup-sessions/{id}/pause:
+    post: { tags: [Calentamiento], summary: Pausar, parameters: [ { $ref: '#/components/parameters/Id' } ], responses: { '200': { $ref: '#/components/responses/Item' }, '409': { $ref: '#/components/responses/Error' } } }
+  /warmup-sessions/{id}/resume:
+    post: { tags: [Calentamiento], summary: Reanudar, parameters: [ { $ref: '#/components/parameters/Id' } ], responses: { '200': { $ref: '#/components/responses/Item' }, '409': { $ref: '#/components/responses/Error' } } }
+  /warmup-sessions/{id}/finish:
+    post:
+      tags: [Calentamiento]
+      summary: Finalizar (partial si quedan pasos pendientes). Idempotente. Suma el tiempo en workouts.warmupSeconds/cooldownSeconds
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { status: { type: string, enum: [completed, partial] }, endedAt: { type: string, format: date-time }, notes: { type: string } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+  /warmup-sessions/{id}/skip:
+    post: { tags: [Calentamiento], summary: Omitir el calentamiento completo, parameters: [ { $ref: '#/components/parameters/Id' } ], responses: { '200': { $ref: '#/components/responses/Item' } } }
+  /approach-sets:
+    post:
+      tags: [Calentamiento]
+      summary: Series de aproximación ajustadas a las cargas disponibles (nunca ≥ carga de trabajo)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ApproachRequest' } } } }
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+
+  # ---------------------------------------------------------------- PROGRESIÓN (v1.1)
+  /progression/suggestions:
+    get:
+      tags: [Progresión]
+      summary: Sugerencias explicables para los ejercicios activos de un día (nunca se aplican solas)
+      parameters: [ { name: routineDayId, in: query, required: true, schema: { type: string, format: uuid } } ]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/ProgressionSuggestion' } }, meta: { type: object } } } } } } }
+  /progression/exercises/{exerciseId}:
+    get:
+      tags: [Progresión]
+      summary: Sugerencia para un ejercicio (machineId=none fuerza "sin máquina")
+      parameters:
+        - { name: exerciseId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: machineId, in: query, schema: { type: string } }
+        - { name: intensity, in: query, schema: { type: string, enum: [normal, light] } }
+        - { name: routineExerciseId, in: query, schema: { type: string, format: uuid } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/ProgressionSuggestion' }, meta: { type: object } } } } } } }
+
+  # ---------------------------------------------------------------- MI GIMNASIO (v1.1)
+  /machines/{id}/history:
+    get:
+      tags: [Gimnasios]
+      summary: Series realizadas con esta máquina concreta
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses: { '200': { $ref: '#/components/responses/List' } }
+  /scale-captures/{id}/file:
+    put:
+      tags: [Gimnasios]
+      summary: Subir foto de la escala (JPEG/PNG/WebP ≤ 8 MB). No hay OCR; ocrStatus = not_available
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        required: true
+        content:
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/png: { schema: { type: string, format: binary } }
+          image/webp: { schema: { type: string, format: binary } }
+      responses: { '200': { $ref: '#/components/responses/Item' }, '400': { $ref: '#/components/responses/Error' } }
+    get:
+      tags: [Gimnasios]
+      summary: Descargar la foto de la escala
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses: { '200': { description: Imagen, content: { image/jpeg: {}, image/png: {}, image/webp: {} } } }
+
+  # ---------------------------------------------------------------- ESTADÍSTICAS (v1.1)
+  /stats/body:
+    get:
+      tags: [Estadísticas]
+      summary: Seguimiento corporal (media de 7 días con ≥3 registros, variación semanal, cintura). Sin interpolación
+      parameters: [ { name: from, in: query, schema: { type: string, format: date } }, { name: to, in: query, schema: { type: string, format: date } } ]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/BodyStats' }, meta: { type: object } } } } } } }
+  /stats/compare:
+    get:
+      tags: [Estadísticas]
+      summary: Comparar períodos; la fuerza sólo se compara con el mismo ejercicio y la misma máquina
+      parameters:
+        - { name: period, in: query, schema: { $ref: '#/components/schemas/ComparePeriod' } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: workoutId, in: query, schema: { type: string, format: uuid } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/PeriodComparison' }, meta: { type: object } } } } } }, '400': { $ref: '#/components/responses/Error' } }
+  /stats/muscle-sets:
+    get: { tags: [Estadísticas], summary: Series efectivas por músculo primario y semana, parameters: [ { name: weeks, in: query, schema: { type: integer, minimum: 1, maximum: 104, default: 12 } } ], responses: { '200': { $ref: '#/components/responses/List' } } }
+  /stats/frequency:
+    get: { tags: [Estadísticas], summary: Sesiones por semana y cumplimiento medio, parameters: [ { name: weeks, in: query, schema: { type: integer, minimum: 1, maximum: 104, default: 12 } } ], responses: { '200': { $ref: '#/components/responses/List' } } }
+  /stats/recovery:
+    get: { tags: [Estadísticas], summary: Sueño, energía, fatiga y estrés declarados, parameters: [ { name: from, in: query, schema: { type: string, format: date } }, { name: to, in: query, schema: { type: string, format: date } } ], responses: { '200': { $ref: '#/components/responses/List' } } }
+  /stats/relative-strength/{exerciseId}:
+    get:
+      tags: [Estadísticas]
+      summary: 1RM estimado ÷ peso corporal (medición a ±7 días), por máquina
+      parameters: [ { name: exerciseId, in: path, required: true, schema: { type: string, format: uuid } } ]
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+
+  # ---------------------------------------------------------------- EXPORTACIÓN (v1.1)
+  /export/json:
+    get:
+      tags: [Exportación]
+      summary: Todos los datos propios del usuario (incluye eliminados lógicamente). Sin fotos
+      responses: { '200': { description: 'Archivo JSON (Content-Disposition: attachment)', content: { application/json: { schema: { type: object } } } } }
+  /export/csv:
+    get:
+      tags: [Exportación]
+      summary: CSV (UTF-8 con BOM, protegido contra inyección de fórmulas)
+      parameters: [ { name: type, in: query, required: true, schema: { type: string, enum: [sets, workouts, measurements] } } ]
+      responses: { '200': { description: CSV, content: { text/csv: { schema: { type: string } } } }, '400': { $ref: '#/components/responses/Error' } }
+
+  # ---------------------------------------------------------------- BACKUP
+  /backups:
+    get:
+      tags: [Copias]
+      summary: Listar copias de seguridad
+      responses: { '200': { $ref: '#/components/responses/List' } }
+    post:
+      tags: [Copias]
+      summary: 'Crear copia consistente: VACUUM INTO + fotos + manifest.json (sha256, integridad). Aplica la rotación BACKUP_KEEP. Las respuestas no incluyen rutas del sistema'
+      requestBody: { content: { application/json: { schema: { type: object, properties: { label: { type: string, maxLength: 40, pattern: '^[a-zA-Z0-9-]*$' } } } } } }
+      responses: { '201': { $ref: '#/components/responses/Item' } }
+  /backups/{name}/verify:
+    post:
+      tags: [Copias]
+      summary: Verificar integridad (PRAGMA integrity_check + sha256 de cada archivo)
+      parameters: [ { name: name, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { $ref: '#/components/responses/Item' }, '404': { $ref: '#/components/responses/Error' } }
+
+  # ------------------------------------------------------------------ RC3
+  /server/info:
+    get:
+      tags: [Servidor]
+      summary: Identidad pública del servidor (sin datos personales ni secretos). Sin autenticación
+      security: []
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/ServerInfo' } } } } } } }
+  /server/ca.pem:
+    get:
+      tags: [Servidor]
+      summary: Certificado PÚBLICO de la CA local (verificar su SHA-256 contra tls.caSha256 del QR antes de confiar en él). Sin autenticación
+      security: []
+      responses: { '200': { description: PEM, content: { application/x-pem-file: { schema: { type: string } } } }, '404': { $ref: '#/components/responses/Error' } }
+  /sync/initial/summary:
+    get:
+      tags: [Sincronización]
+      summary: Qué puede recuperar una instalación limpia desde el PC (recuentos y fechas)
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/InitialSyncSummary' } } } } } } }
+  /sync/initial/plan:
+    post:
+      tags: [Sincronización]
+      summary: Clasifica los registros del teléfono frente al PC antes de mezclar (no escribe nada)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/InitialSyncPlanRequest' } } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/InitialSyncPlan' } } } } } }, '400': { $ref: '#/components/responses/Error' } }
+  /media/manifest:
+    get:
+      tags: [Multimedia]
+      summary: Manifiesto de la biblioteca (paquetes + recursos disponibles). Con sinceVersion devuelve sólo cambios y retirados
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [exercise, warmup, cooldown] } }
+        - { name: quality, in: query, schema: { type: string, enum: [sd, hd] } }
+        - { name: sinceVersion, in: query, schema: { type: integer, minimum: 0 } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/MediaManifest' } } } } } } }
+  /media/exercises/{exerciseId}:
+    get:
+      tags: [Multimedia]
+      summary: Recursos de un ejercicio (incluye vídeos que también lo muestran)
+      parameters: [ { name: exerciseId, in: path, required: true, schema: { type: string, format: uuid } } ]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/MediaItem' } } } } } } } }
+  /media/movements/{movementSlug}:
+    get:
+      tags: [Multimedia]
+      summary: Recursos de un movimiento de calentamiento o vuelta a la calma
+      parameters: [ { name: movementSlug, in: path, required: true, schema: { type: string } } ]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/MediaItem' } } } } } } } }
+  /media/files/{id}:
+    get:
+      tags: [Multimedia]
+      summary: 'Binario con Range (206), 416, ETag "<sha256>", If-None-Match (304), If-Range, X-Content-SHA256. Bearer o ?access_token= (sólo para <video src>). En la superficie remota responde 403 MEDIA_LAN_ONLY salvo REMOTE_MEDIA=true'
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+        - { name: Range, in: header, schema: { type: string, example: 'bytes=1048576-' } }
+        - { name: If-Range, in: header, schema: { type: string } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+        - { name: access_token, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Archivo completo, content: { video/webm: { schema: { type: string, format: binary } }, video/mp4: { schema: { type: string, format: binary } } } }
+        '206': { description: Rango parcial }
+        '304': { description: Sin cambios }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '416': { description: Rango no satisfacible }
+  /media/files/{id}/thumb:
+    get:
+      tags: [Multimedia]
+      summary: Miniatura JPEG (alias de /media/thumbnails/{id})
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses: { '200': { description: JPEG, content: { image/jpeg: { schema: { type: string, format: binary } } } }, '404': { $ref: '#/components/responses/Error' } }
+  /media/thumbnails/{id}:
+    get:
+      tags: [Multimedia]
+      summary: Miniatura JPEG
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses: { '200': { description: JPEG, content: { image/jpeg: { schema: { type: string, format: binary } } } }, '404': { $ref: '#/components/responses/Error' } }
+  /media/status:
+    get:
+      tags: [Multimedia]
+      summary: Disponibles, faltantes, bytes y cobertura de la rutina activa
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/MediaStatus' } } } } } } }
+  /media/download-plan:
+    post:
+      tags: [Multimedia]
+      summary: Plan de descarga sin duplicados (mismo SHA-256 ⇒ keep). Registra lo que el dispositivo quiere para el estado de sincronización
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/MediaDownloadPlanRequest' } } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/MediaDownloadPlan' } } } } } }, '400': { $ref: '#/components/responses/Error' } }
+  /media/downloads:
+    post:
+      tags: [Multimedia]
+      summary: Confirma descargas verificadas por SHA-256 (si no coincide ⇒ rejected)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { type: object, required: [id, sha256], properties: { id: { type: string, format: uuid }, sha256: { type: string, pattern: '^[a-f0-9]{64}$' } } } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Item' } }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Resource:
+      name: resource
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Resource' }
+  responses:
+    Ok:
+      description: OK
+      content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+    Item:
+      description: OK
+      content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+    List:
+      description: OK
+      content: { application/json: { schema: { $ref: '#/components/schemas/ListEnvelope' } } }
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+          example: { error: { code: VALIDATION_ERROR, message: Datos inválidos, details: [ { path: heightCm, message: Debe ser positivo } ] } }
+  schemas:
+    Envelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: {}
+        meta: { type: object }
+    ListEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { type: array, items: { type: object } }
+        meta:
+          type: object
+          properties:
+            nextCursor: { type: [string, 'null'] }
+            count: { type: integer }
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code: { $ref: '#/components/schemas/ErrorCode' }
+            message: { type: string }
+            details: { type: array, items: {} }
+    ErrorCode:
+      type: string
+      enum: [VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, VERSION_CONFLICT, DUPLICATE_IMPORT, RATE_LIMITED, INVALID_STATE, MEDIA_LAN_ONLY, INTERNAL_ERROR]
+    Resource:
+      type: string
+      description: Recursos con CRUD genérico y sincronización
+      enum: [profiles, preferences, body-measurements, training-phases, muscles, equipment, exercises, exercise-muscles, exercise-variants, exercise-substitutions, exercise-preferences, gyms, machines, weight-scales, bars, plates, routines, routine-days, routine-exercises, workouts, workout-exercises, workout-sets, personal-records, notes, progress-photos, recovery-logs, rotation-plans, mobility-movements, warmup-plans, warmup-sessions, exercise-ratings, machine-settings, scale-captures, progression-decisions]
+    SyncBase:
+      type: object
+      required: [id, version, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        deletedAt: { type: [string, 'null'], format: date-time }
+    WeightUnit: { type: string, enum: [kg, lb] }
+    LoadType:
+      type: string
+      enum: [external, barbell, dumbbell, machine_weight, machine_level, smith, bodyweight, bodyweight_plus, assisted, cable, band, time_distance, unknown]
+    Laterality:
+      type: string
+      enum: [bilateral, unilateral, alternating]
+    WeightEntryMode:
+      type: string
+      description: Cómo se registró el peso de la serie
+      enum: [total, per_hand, per_side]
+    SetType:
+      type: string
+      enum: [normal, warmup, failure, drop, failed_attempt, skipped]
+    VerificationStatus:
+      type: string
+      enum: [verified, unverified, suspect, rejected]
+    DataSource:
+      type: string
+      enum: [user, hevy_import, template, repdb, seed, calculated]
+    SubstitutionReason:
+      type: string
+      enum: [boredom, equipment_busy, unwanted, equipment_unavailable, discomfort, try_new]
+    ExerciseClassification:
+      type: string
+      enum: [favorite, fixed, rotating, combinable, occasional, excluded]
+    PhaseType:
+      type: string
+      enum: [volumen, mantenimiento, definicion, recomposicion, fuerza, personalizada]
+    HealthEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            status: { type: string }
+            version: { type: string }
+            apiVersion: { type: string }
+            serverTime: { type: string, format: date-time }
+            timezone: { type: string }
+            dbSchemaVersion: { type: integer }
+        meta: { type: object }
+    PairRequest:
+      type: object
+      required: [pairingCode, deviceId, deviceName]
+      properties:
+        pairingCode: { type: string }
+        deviceId: { type: string, format: uuid }
+        deviceName: { type: string, maxLength: 100 }
+        platform: { type: string, default: android }
+    LoginRequest:
+      type: object
+      required: [deviceId, password]
+      properties:
+        deviceId: { type: string, format: uuid }
+        password: { type: string }
+    AuthTokens:
+      type: object
+      properties:
+        accessToken: { type: string }
+        accessTokenExpiresAt: { type: string, format: date-time }
+        refreshToken: { type: string }
+        refreshTokenExpiresAt: { type: string, format: date-time }
+        userId: { type: string, format: uuid }
+        deviceId: { type: string, format: uuid }
+    AuthTokensEnvelope:
+      type: object
+      properties: { data: { $ref: '#/components/schemas/AuthTokens' }, meta: { type: object } }
+    ProfileInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100 }
+        birthDate: { type: [string, 'null'], format: date }
+        sex: { type: [string, 'null'], enum: [masculino, femenino, otro, prefiero_no_decir, null] }
+        heightCm: { type: [number, 'null'], exclusiveMinimum: 0 }
+        currentWeightKg: { type: [number, 'null'], description: Si se envía se registra también una medición corporal }
+        goal: { type: [string, 'null'], enum: [hipertrofia, fuerza, definicion, mantenimiento, recomposicion, salud, otro, null] }
+        targetWeightKg: { type: [number, 'null'] }
+        targetDate: { type: [string, 'null'], format: date }
+        experience: { type: [string, 'null'], enum: [principiante, intermedio, avanzado, null] }
+        weeklyFrequency: { type: [integer, 'null'], minimum: 1, maximum: 14 }
+        bodyFatPercent: { type: [number, 'null'] }
+        onboardingCompleted: { type: boolean }
+    Profile:
+      allOf: [ { $ref: '#/components/schemas/SyncBase' }, { $ref: '#/components/schemas/ProfileInput' } ]
+    ProfileEnvelope:
+      type: object
+      properties: { data: { oneOf: [ { $ref: '#/components/schemas/Profile' }, { type: 'null' } ] }, meta: { type: object } }
+    PreferencesInput:
+      type: object
+      properties:
+        weightUnit: { $ref: '#/components/schemas/WeightUnit' }
+        distanceUnit: { type: string, enum: [m, km] }
+        lengthUnit: { type: string, enum: [cm, in] }
+        timezone: { type: string, default: America/Bogota }
+        locale: { type: string, default: es-CO }
+        restNormalSeconds: { type: integer, default: 90 }
+        restHeavySeconds: { type: integer, default: 180 }
+        restWarmupSeconds: { type: integer, default: 60 }
+        notifications:
+          type: object
+          properties:
+            restTimer: { type: boolean }
+            workoutReminder: { type: boolean }
+            reminderTime: { type: [string, 'null'], description: HH:mm }
+        rotation:
+          type: object
+          properties:
+            stablePercent: { type: number, default: 70 }
+            cycleWeeks: { type: integer, default: 4 }
+    Preferences:
+      allOf: [ { $ref: '#/components/schemas/SyncBase' }, { $ref: '#/components/schemas/PreferencesInput' } ]
+    PreferencesEnvelope:
+      type: object
+      properties: { data: { $ref: '#/components/schemas/Preferences' }, meta: { type: object } }
+    BodyMeasurement:
+      allOf:
+        - $ref: '#/components/schemas/SyncBase'
+        - type: object
+          properties:
+            measuredAt: { type: string, format: date-time }
+            weightKg: { type: [number, 'null'] }
+            bodyFatPercent: { type: [number, 'null'] }
+            waistCm: { type: [number, 'null'] }
+            neckCm: { type: [number, 'null'] }
+            chestCm: { type: [number, 'null'] }
+            shouldersCm: { type: [number, 'null'] }
+            armLeftCm: { type: [number, 'null'] }
+            armRightCm: { type: [number, 'null'] }
+            forearmLeftCm: { type: [number, 'null'] }
+            forearmRightCm: { type: [number, 'null'] }
+            abdomenCm: { type: [number, 'null'] }
+            hipsCm: { type: [number, 'null'] }
+            thighLeftCm: { type: [number, 'null'] }
+            thighRightCm: { type: [number, 'null'] }
+            calfLeftCm: { type: [number, 'null'] }
+            calfRightCm: { type: [number, 'null'] }
+            source: { $ref: '#/components/schemas/DataSource' }
+            notes: { type: [string, 'null'] }
+    Exercise:
+      allOf:
+        - $ref: '#/components/schemas/SyncBase'
+        - type: object
+          properties:
+            name: { type: string }
+            aliases: { type: array, items: { type: string } }
+            illustrationUrl: { type: [string, 'null'] }
+            primaryMuscleId: { type: [string, 'null'], format: uuid }
+            equipmentId: { type: [string, 'null'], format: uuid }
+            loadType: { $ref: '#/components/schemas/LoadType' }
+            laterality: { $ref: '#/components/schemas/Laterality' }
+            weightEntryMode: { $ref: '#/components/schemas/WeightEntryMode' }
+            trackingMode: { type: string, enum: [weight_reps, reps, time, distance, time_distance, weight_time] }
+            instructions:
+              type: object
+              properties:
+                preparation: { type: array, items: { type: string } }
+                execution: { type: array, items: { type: string } }
+                breathing: { type: array, items: { type: string } }
+                commonMistakes: { type: array, items: { type: string } }
+                safety: { type: array, items: { type: string } }
+            contentStatus: { type: string, enum: [verified, pending, user] }
+            source: { $ref: '#/components/schemas/DataSource' }
+            externalId: { type: [string, 'null'] }
+            isCustom: { type: boolean }
+    WorkoutSet:
+      allOf:
+        - $ref: '#/components/schemas/SyncBase'
+        - type: object
+          required: [workoutExerciseId, position, setType]
+          properties:
+            workoutExerciseId: { type: string, format: uuid }
+            position: { type: integer }
+            setType: { $ref: '#/components/schemas/SetType' }
+            weightValue: { type: [number, 'null'], description: Valor tal como se introdujo }
+            weightUnit: { oneOf: [ { $ref: '#/components/schemas/WeightUnit' }, { type: 'null' } ] }
+            weightKg: { type: [number, 'null'], description: Normalizado sin redondear (por la forma de registro indicada) }
+            weightEntryMode: { $ref: '#/components/schemas/WeightEntryMode' }
+            loadType: { $ref: '#/components/schemas/LoadType' }
+            machineLevel: { type: [number, 'null'], description: Nivel numérico sin peso conocido }
+            bodyweightKg: { type: [number, 'null'] }
+            assistKg: { type: [number, 'null'] }
+            addedKg: { type: [number, 'null'] }
+            effectiveLoadKg: { type: [number, 'null'], description: Carga calculada usada para volumen (null si no conocida) }
+            reps: { type: [integer, 'null'] }
+            durationSeconds: { type: [number, 'null'] }
+            distanceMeters: { type: [number, 'null'] }
+            rir: { type: [number, 'null'] }
+            rpe: { type: [number, 'null'] }
+            completed: { type: boolean }
+            verificationStatus: { $ref: '#/components/schemas/VerificationStatus' }
+            source: { $ref: '#/components/schemas/DataSource' }
+            notes: { type: [string, 'null'] }
+    BarbellInput:
+      type: object
+      required: [bar, platesPerSide]
+      properties:
+        bar: { type: object, properties: { value: { type: number }, unit: { $ref: '#/components/schemas/WeightUnit' } } }
+        platesPerSide: { type: array, items: { type: object, properties: { value: { type: number }, unit: { $ref: '#/components/schemas/WeightUnit' } } } }
+    LoadInput:
+      type: object
+      required: [loadType]
+      properties:
+        loadType: { $ref: '#/components/schemas/LoadType' }
+        weightValue: { type: number }
+        weightUnit: { $ref: '#/components/schemas/WeightUnit' }
+        weightEntryMode: { $ref: '#/components/schemas/WeightEntryMode' }
+        laterality: { $ref: '#/components/schemas/Laterality' }
+        bodyweightKg: { type: number }
+        assistKg: { type: number }
+        addedKg: { type: number }
+    WorkoutSummary:
+      type: object
+      properties:
+        durationSeconds: { type: integer }
+        completedSets: { type: integer }
+        totalReps: { type: integer }
+        validVolumeKg: { type: number }
+        exercisesCompleted: { type: integer }
+        failedAttempts: { type: integer }
+        skippedSets: { type: integer }
+        excludedFromStats: { type: integer, description: Series sospechosas/rechazadas/sin carga conocida }
+        newRecords: { type: array, items: { type: object } }
+        comparison: { type: [object, 'null'] }
+        routineCompliance: { type: [number, 'null'], description: 0..1 }
+        feelings: { type: object, properties: { energy: { type: [integer, 'null'] }, fatigue: { type: [integer, 'null'] }, difficulty: { type: [integer, 'null'] } } }
+        rulesVersion: { type: integer, description: 'v1.1: 2' }
+        timing:
+          type: object
+          properties:
+            totalSeconds: { type: integer }
+            warmupSeconds: { type: [integer, 'null'] }
+            workSeconds: { type: integer }
+            restSeconds: { type: [integer, 'null'] }
+            cooldownSeconds: { type: [integer, 'null'] }
+            pausedSeconds: { type: integer }
+        effectiveSets: { type: integer }
+        warmupSets: { type: integer }
+        approachSets: { type: integer }
+        dropSets: { type: integer }
+        excludedVolumeKg: { type: number }
+        notes: { type: [string, 'null'] }
+        discomfort: { type: boolean }
+    WorkoutSummaryEnvelope:
+      type: object
+      properties: { data: { $ref: '#/components/schemas/WorkoutSummary' }, meta: { type: object } }
+    RoutineFullEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            routine: { type: object }
+            days: { type: array, items: { type: object, properties: { exercises: { type: array, items: { type: object } } } } }
+        meta: { type: object }
+    ImportPreviewEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [preview, committed, cancelled, undone] }
+            stats:
+              type: object
+              properties:
+                workouts: { type: integer }
+                sets: { type: integer }
+                reps: { type: integer }
+                distinctExercises: { type: integer }
+                measurements: { type: integer }
+            exercises: { type: array, items: { type: object, properties: { hevyName: { type: string }, sets: { type: integer }, suggestedExerciseId: { type: [string, 'null'] }, possibleDuplicates: { type: array, items: { type: string } } } } }
+            issues:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  kind: { type: string, enum: [suspect_outlier, possible_unit_error, duplicate_workout, parse_error, possible_duplicate_exercise] }
+                  severity: { type: string, enum: [info, warning, error] }
+                  message: { type: string }
+                  row: { type: integer }
+                  resolution: { type: string, enum: [pending, accept, reject, as_lb], description: 'as_lb reinterpreta el valor original como libras (sin perderlo)' }
+        meta: { type: object }
+    SyncOperation:
+      type: object
+      required: [opId, entity, entityId, op]
+      properties:
+        opId: { type: string, format: uuid, description: Único por operación; reintentos reutilizan el mismo opId }
+        entity: { $ref: '#/components/schemas/Resource' }
+        entityId: { type: string, format: uuid }
+        op: { type: string, enum: [upsert, delete] }
+        baseVersion: { type: [integer, 'null'], description: Versión del servidor que el cliente vio por última vez (null si es nueva) }
+        data: { type: object, description: Campos completos o parciales (camelCase) }
+        clientUpdatedAt: { type: string, format: date-time }
+    SyncPushRequest:
+      type: object
+      required: [deviceId, operations]
+      properties:
+        deviceId: { type: string, format: uuid }
+        operations: { type: array, maxItems: 500, items: { $ref: '#/components/schemas/SyncOperation' } }
+    SyncOpResult:
+      type: object
+      properties:
+        opId: { type: string }
+        status: { type: string, enum: [applied, duplicate, conflict, rejected] }
+        entity: { type: string }
+        entityId: { type: string }
+        version: { type: [integer, 'null'] }
+        serverRecord: { type: [object, 'null'] }
+        conflictId: { type: [string, 'null'] }
+        error: { type: [object, 'null'] }
+    SyncPushEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            results: { type: array, description: En el mismo orden que operations, items: { $ref: '#/components/schemas/SyncOpResult' } }
+            cursor: { type: string }
+            summary:
+              type: object
+              description: 'v1.1. HTTP 200 no implica que todo se aplicara: revisar rejected y conflict'
+              properties: { applied: { type: integer }, duplicate: { type: integer }, conflict: { type: integer }, rejected: { type: integer }, allApplied: { type: boolean } }
+        meta: { type: object }
+    SyncChange:
+      type: object
+      properties:
+        seq: { type: integer }
+        entity: { type: string }
+        entityId: { type: string }
+        op: { type: string, enum: [upsert, delete] }
+        version: { type: integer }
+        record: { type: object, description: Registro completo (incluye deletedAt) }
+        changedAt: { type: string, format: date-time }
+    SyncPullEnvelope:
+      type: object
+      properties:
+        data: { type: object, properties: { changes: { type: array, items: { $ref: '#/components/schemas/SyncChange' } }, cursor: { type: string }, hasMore: { type: boolean } } }
+        meta: { type: object }
+    RotationGenerateRequest:
+      type: object
+      required: [routineId]
+      properties:
+        routineId: { type: string, format: uuid }
+        cycleStart: { type: string, format: date, description: Lunes de inicio (por defecto el lunes actual) }
+        weeks: { type: integer, default: 4 }
+        stablePercent: { type: number, default: 70 }
+        varietyPercent: { type: number, minimum: 0, maximum: 100, description: 'v1.1. Alternativa a stablePercent (= 100 − stablePercent)' }
+        seed: { type: string, description: Semilla; regenerar = cambiar seed o variant }
+        variant: { type: integer, default: 0 }
+        availableEquipmentIds: { type: array, items: { type: string, format: uuid } }
+    # ---------------------------------------------------------------- v1.1 (Release 1)
+    WarmupMode: { type: string, enum: [quick, normal, complete, custom], description: 'quick≈300 s, normal≈480 s, complete≈600 s, custom 120–1800 s' }
+    WarmupGenerateRequest:
+      type: object
+      properties:
+        kind: { type: string, enum: [warmup, cooldown], default: warmup }
+        routineDayId: { type: string, format: uuid }
+        weekday: { type: integer, minimum: 1, maximum: 7, description: '1 = lunes … 7 = domingo (si no hay routineDayId)' }
+        mode: { $ref: '#/components/schemas/WarmupMode' }
+        customSeconds: { type: integer, minimum: 120, maximum: 1800 }
+        workingLoads: { type: array, items: { type: object, required: [exerciseId, weightValue, weightUnit], properties: { exerciseId: { type: string, format: uuid }, weightValue: { type: number }, weightUnit: { $ref: '#/components/schemas/WeightUnit' } } } }
+        save: { type: boolean, default: false }
+    WarmupStep:
+      type: object
+      description: Ver WarmupStep en shared/types.ts
+      properties:
+        id: { type: string }
+        phase: { type: string, enum: [general, mobility, activation, specific, approach, cooldown, breathing, static_stretch] }
+        movementSlug: { type: [string, 'null'] }
+        name: { type: string }
+        durationSeconds: { type: [integer, 'null'] }
+        reps: { type: [integer, 'null'] }
+        sets: { type: integer }
+        side: { type: string }
+        optional: { type: boolean }
+        alternatives: { type: array, items: { type: string } }
+        exerciseId: { type: [string, 'null'] }
+        approachSets: { type: array, items: { $ref: '#/components/schemas/ApproachSet' } }
+    ApproachSet:
+      type: object
+      properties:
+        index: { type: integer }
+        percentOfWorking: { type: number }
+        weightValue: { type: number }
+        weightUnit: { $ref: '#/components/schemas/WeightUnit' }
+        weightKg: { type: number }
+        reps: { type: integer }
+        available: { type: boolean, description: true si coincide con un valor registrado de la escala o del equipo }
+    ApproachRequest:
+      type: object
+      required: [exerciseId, workingWeightValue, workingWeightUnit]
+      properties:
+        exerciseId: { type: string, format: uuid }
+        workingWeightValue: { type: number, exclusiveMinimum: 0 }
+        workingWeightUnit: { $ref: '#/components/schemas/WeightUnit' }
+        machineId: { type: [string, 'null'], format: uuid }
+        muscleAlreadyWarm: { type: boolean }
+        lightDay: { type: boolean }
+    ProgressionOutcome: { type: string, enum: [INCREASE_WEIGHT, MAINTAIN_WEIGHT, INCREASE_REPS, REVIEW_LOAD, INSUFFICIENT_DATA, NO_RECOMMENDATION] }
+    ProgressionSuggestion:
+      type: object
+      properties:
+        exerciseId: { type: string, format: uuid }
+        exerciseName: { type: string }
+        routineExerciseId: { type: [string, 'null'] }
+        machineId: { type: [string, 'null'] }
+        outcome: { $ref: '#/components/schemas/ProgressionOutcome' }
+        reasons: { type: array, items: { type: string } }
+        current: { type: [object, 'null'] }
+        suggested: { type: [object, 'null'] }
+        option: { type: [object, 'null'] }
+        basedOnWorkoutIds: { type: array, items: { type: string } }
+        target: { type: object }
+        intensityClass: { type: string, enum: [normal, light] }
+        requiresAcceptance: { type: boolean, const: true }
+        rulesVersion: { type: integer }
+    RotationUsage:
+      type: object
+      properties:
+        exerciseId: { type: string, format: uuid }
+        timesUsed: { type: integer }
+        lastUsedAt: { type: [string, 'null'], format: date-time }
+        rating: { type: [string, 'null'], enum: [like, neutral, dislike, null] }
+    ComparePeriod: { type: string, enum: [last_equivalent, previous_week, last_30_days, last_90_days, phase_start, custom], default: last_30_days }
+    PeriodMetrics:
+      type: object
+      properties:
+        from: { type: string }
+        to: { type: string }
+        sessions: { type: integer }
+        effectiveSets: { type: integer }
+        totalReps: { type: integer }
+        validVolumeKg: { type: number }
+        avgEnergy: { type: [number, 'null'] }
+        avgFatigue: { type: [number, 'null'] }
+        avgSleepHours: { type: [number, 'null'] }
+        bodyweightAvgKg: { type: [number, 'null'] }
+        measurements: { type: integer }
+    PeriodComparison:
+      type: object
+      properties:
+        period: { $ref: '#/components/schemas/ComparePeriod' }
+        current: { $ref: '#/components/schemas/PeriodMetrics' }
+        previous: { oneOf: [ { $ref: '#/components/schemas/PeriodMetrics' }, { type: 'null' } ] }
+        strength: { type: array, items: { type: object, properties: { exerciseId: { type: string }, machineId: { type: [string, 'null'] }, currentBestE1rmKg: { type: [number, 'null'] }, previousBestE1rmKg: { type: [number, 'null'] } } } }
+        notes: { type: array, items: { type: string } }
+    BodyStats:
+      type: object
+      properties:
+        measurementsCount: { type: integer }
+        weight: { type: array, items: { type: object, properties: { date: { type: string }, weightKg: { type: number }, avg7: { type: [number, 'null'] } } } }
+        weeklyChange: { type: array, items: { type: object, properties: { weekStart: { type: string }, avgKg: { type: number }, changeKg: { type: [number, 'null'] }, measurements: { type: integer } } } }
+        waist: { type: array, items: { type: object, properties: { date: { type: string }, waistCm: { type: number } } } }
+        latest: { type: [object, 'null'] }
+        first: { type: [object, 'null'] }
+        notes: { type: array, items: { type: string } }
+
+    # ------------------------------------------------------------------ RC3
+    ServerInfo:
+      type: object
+      properties:
+        serverId: { type: string, format: uuid }
+        name: { type: string }
+        apiVersion: { type: string, enum: [v1] }
+        version: { type: string }
+        contractVersion: { type: string }
+        surface: { type: string, enum: [local, lan, remote] }
+        tls: { type: [object, 'null'], properties: { caSha256: { type: string }, certSha256: { type: string }, validTo: { type: string } } }
+        pairingRequired: { type: boolean }
+        features: { type: object, properties: { media: { type: boolean }, initialSync: { type: boolean }, remote: { type: boolean } } }
+        serverTime: { type: string, format: date-time }
+    PairingQrPayload:
+      description: Contenido JSON exacto del QR de vinculación (v1). Nunca contiene contraseñas, JWT, refresh tokens, claves privadas ni credenciales de ngrok
+      type: object
+      required: [t, v, serverId, name, urls, code, exp, tls]
+      additionalProperties: false
+      properties:
+        t: { type: string, const: truegym-pair }
+        v: { type: integer, const: 1 }
+        serverId: { type: string, format: uuid }
+        name: { type: string, maxLength: 60 }
+        urls: { type: object, properties: { lan: { type: [string, 'null'] }, local: { type: [string, 'null'] }, remote: { type: [string, 'null'] } } }
+        code: { type: string, pattern: '^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$' }
+        exp: { type: string, format: date-time }
+        tls: { type: object, properties: { caSha256: { type: [string, 'null'] }, certSha256: { type: [string, 'null'] } } }
+    InitialSyncSummary:
+      type: object
+      properties:
+        workouts: { type: integer }
+        sets: { type: integer }
+        reps: { type: integer }
+        routines: { type: integer }
+        activeRoutine: { type: [object, 'null'], properties: { id: { type: string }, name: { type: string } } }
+        firstWorkoutAt: { type: [string, 'null'] }
+        lastWorkoutAt: { type: [string, 'null'] }
+        bodyMeasurements: { type: integer }
+        mediaAvailable: { type: integer }
+        mediaBytes: { type: integer }
+    InitialSyncPlanRequest:
+      type: object
+      required: [deviceId, records]
+      properties:
+        deviceId: { type: string, format: uuid }
+        lastSyncAt: { type: [string, 'null'], format: date-time }
+        records:
+          type: array
+          maxItems: 50000
+          items: { type: object, required: [entity, id], properties: { entity: { type: string }, id: { type: string, format: uuid }, version: { type: integer }, updatedAt: { type: string, format: date-time }, deletedAt: { type: [string, 'null'] }, naturalKey: { type: object } } }
+    InitialSyncPlan:
+      type: object
+      properties:
+        planId: { type: string, format: uuid }
+        generatedAt: { type: string, format: date-time }
+        summary: { type: object, properties: { pcOnly: { type: integer }, phoneOnly: { type: integer }, same: { type: integer }, duplicates: { type: integer }, incompatible: { type: integer }, conflicts: { type: integer }, phoneNewer: { type: integer }, pcNewer: { type: integer } } }
+        pcOnlyByEntity: { type: object, additionalProperties: { type: integer } }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              entity: { type: string }
+              localId: { type: string }
+              classification: { type: string, enum: [same, pc_newer, phone_newer, conflict, duplicate, phone_only, incompatible] }
+              action: { type: string, enum: [none, pull, push, resolve, remap, skip] }
+              serverId: { type: [string, 'null'] }
+              serverVersion: { type: [integer, 'null'] }
+              reason: { type: string }
+        remap: { type: object, additionalProperties: { type: string } }
+        blocking: { type: boolean }
+    MediaItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        targetKind: { type: string, enum: [exercise, warmup, cooldown] }
+        exerciseId: { type: [string, 'null'] }
+        movementSlug: { type: [string, 'null'] }
+        exerciseIds: { type: array, items: { type: string } }
+        movementSlugs: { type: array, items: { type: string } }
+        title: { type: string }
+        variant: { type: [string, 'null'] }
+        angle: { type: [string, 'null'] }
+        quality: { type: string, enum: [sd, hd] }
+        contentType: { type: string, examples: [video/webm, video/mp4] }
+        codec: { type: [string, 'null'] }
+        durationSeconds: { type: [number, 'null'] }
+        sizeBytes: { type: [integer, 'null'] }
+        resolution: { type: [string, 'null'] }
+        orientation: { type: [string, 'null'], enum: [landscape, portrait, square, null] }
+        hasAudio: { type: [boolean, 'null'] }
+        sha256: { type: [string, 'null'] }
+        version: { type: integer }
+        availability: { type: string, enum: [available, missing, corrupt, disabled] }
+        reviewStatus: { type: string, enum: [pending_review, technical_ok, visual_reviewed, rejected] }
+        reviewNotes: { type: [string, 'null'] }
+        source: { type: [string, 'null'] }
+        sourceUrl: { type: [string, 'null'] }
+        author: { type: [string, 'null'] }
+        license: { type: [string, 'null'] }
+        licenseInfo: { type: object, properties: { code: { type: string }, name: { type: string }, url: { type: [string, 'null'] }, attributionRequired: { type: boolean }, shareAlike: { type: boolean } } }
+        attribution: { type: [string, 'null'], description: Texto que la app debe mostrar (CC BY / CC BY-SA) }
+        url: { type: string }
+        thumbnailUrl: { type: [string, 'null'] }
+        updatedAt: { type: string }
+    MediaManifest:
+      type: object
+      properties:
+        manifestVersion: { type: integer }
+        generatedAt: { type: string, format: date-time }
+        packs: { type: array, items: { type: object, properties: { id: { type: string }, name: { type: string }, description: { type: string }, quality: { type: string }, itemCount: { type: integer }, totalBytes: { type: integer }, sha256: { type: string }, updatedAt: { type: [string, 'null'] }, itemIds: { type: array, items: { type: string } } } } }
+        items: { type: array, items: { $ref: '#/components/schemas/MediaItem' } }
+        removed: { type: array, items: { type: string } }
+    MediaStatus:
+      type: object
+      properties:
+        manifestVersion: { type: integer }
+        available: { type: integer }
+        missing: { type: integer }
+        totalBytes: { type: integer }
+        byKind: { type: object, additionalProperties: { type: integer } }
+        coverage: { type: object, properties: { exercises: { type: integer }, withVideo: { type: integer }, withoutVideo: { type: array, items: { type: string } } } }
+    MediaDownloadPlanRequest:
+      type: object
+      required: [scope]
+      properties:
+        scope: { type: string, enum: [routine, day, week, warmups, favorites, exercises, missing, updated, all] }
+        routineDayId: { type: [string, 'null'], format: uuid }
+        exerciseIds: { type: array, items: { type: string, format: uuid } }
+        quality: { type: string, enum: [sd, hd] }
+        include: { type: object, properties: { warmups: { type: boolean } } }
+        have: { type: array, items: { type: object, required: [id], properties: { id: { type: string, format: uuid }, sha256: { type: [string, 'null'] }, version: { type: [integer, 'null'] } } } }
+    MediaDownloadPlan:
+      type: object
+      properties:
+        scope: { type: string }
+        items: { type: array, items: { type: object, properties: { id: { type: string }, action: { type: string, enum: [download, update, keep] }, url: { type: string }, sha256: { type: [string, 'null'] }, sizeBytes: { type: [integer, 'null'] }, version: { type: integer }, reason: { type: string } } } }
+        counts: { type: object, properties: { download: { type: integer }, update: { type: integer }, keep: { type: integer } } }
+        totalBytes: { type: integer }
+        downloadBytes: { type: integer }
+        surface: { type: string, enum: [local, lan, remote] }
+        lanPreferred: { type: boolean }
+        missingExerciseIds: { type: array, items: { type: string } }
+    SyncCompleteness:
+      description: Campos añadidos por RC3 a GET /sync/status. complete=true sólo si los cuatro contadores de blocking son 0
+      type: object
+      properties:
+        complete: { type: boolean }
+        blocking: { type: object, properties: { pendingChangesForDevice: { type: integer }, openConflicts: { type: integer }, lastPushRejected: { type: integer }, pendingMediaFiles: { type: integer } } }
+        lastPullAt: { type: [string, 'null'] }
+        lastPushSummary: { type: [object, 'null'] }

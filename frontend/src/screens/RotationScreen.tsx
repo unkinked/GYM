@@ -1,0 +1,406 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  RefreshCw,
+  ShieldCheck,
+  Shuffle,
+  Sliders,
+} from 'lucide-react';
+import type { Equipment, Exercise, RotationPlan, Routine } from '@/types/api';
+import { Badge } from '@/design-system/Badge';
+import { Button } from '@/design-system/Button';
+import { Card } from '@/design-system/Card';
+import { catalogRepo } from '@/repositories/catalogRepo';
+import { profileRepo } from '@/repositories/profileRepo';
+import { rotationRepo } from '@/repositories/rotationRepo';
+import { routineRepo, type RoutineFull } from '@/repositories/routineRepo';
+import { useAppStore } from '@/state/useAppStore';
+
+export const RotationScreen: React.FC = () => {
+  const { popSubView, showToast, bumpDataVersion } = useAppStore();
+
+  const [routines, setRoutines] = useState<Routine[]>([]);
+  const [selectedRoutineId, setSelectedRoutineId] = useState<string>('');
+  const [routineFull, setRoutineFull] = useState<RoutineFull | null>(null);
+  const [equipment, setEquipment] = useState<Equipment[]>([]);
+  const [selectedEquipIds, setSelectedEquipIds] = useState<string[]>([]);
+  const [exMap, setExMap] = useState<Map<string, Exercise>>(new Map());
+
+  const [enabled, setEnabled] = useState(true);
+  const [weeks, setWeeks] = useState(4);
+  const [stablePercent, setStablePercent] = useState(70);
+  const [keepMain, setKeepMain] = useState(true);
+  const [allowCombined, setAllowCombined] = useState(true);
+  const [variant, setVariant] = useState(0);
+
+  const [plan, setPlan] = useState<RotationPlan | null>(null);
+  const [previewWeek, setPreviewWeek] = useState(1);
+  const [generating, setGenerating] = useState(false);
+
+  useEffect(() => {
+    const load = async () => {
+      const [rList, eqList, exList, prefs] = await Promise.all([
+        routineRepo.listRoutines(),
+        catalogRepo.listEquipment(),
+        catalogRepo.listExercises(),
+        profileRepo.getPreferences(),
+      ]);
+      setRoutines(rList);
+      setEquipment(eqList);
+      setSelectedEquipIds(eqList.map((e) => e.id));
+      setExMap(new Map(exList.map((e) => [e.id, e])));
+      setStablePercent(prefs.rotation.stablePercent ?? 70);
+      setWeeks(prefs.rotation.cycleWeeks ?? 4);
+
+      if (rList[0]) {
+        setSelectedRoutineId(rList[0].id);
+        const full = await routineRepo.getRoutineFull(rList[0].id);
+        setRoutineFull(full);
+        const applied = await rotationRepo.getAppliedPlan(rList[0].id);
+        if (applied) setPlan(applied);
+      }
+    };
+    void load();
+  }, []);
+
+  const handleRoutineChange = async (id: string) => {
+    setSelectedRoutineId(id);
+    setRoutineFull(await routineRepo.getRoutineFull(id));
+    setPlan(await rotationRepo.getAppliedPlan(id));
+  };
+
+  const handleGenerate = async (nextVariant: number) => {
+    if (!selectedRoutineId) return;
+    setGenerating(true);
+    try {
+      await profileRepo.updatePreferences({
+        rotation: { stablePercent, cycleWeeks: weeks },
+      });
+      const generated = await rotationRepo.generateLocalPlan({
+        routineId: selectedRoutineId,
+        weeks,
+        stablePercent,
+        variant: nextVariant,
+        availableEquipmentIds: selectedEquipIds,
+        keepMainExercises: keepMain,
+        allowCombined,
+      });
+      setVariant(nextVariant);
+      setPlan(generated);
+      setPreviewWeek(1);
+      showToast('Propuesta mensual de rotación generada.', 'success');
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleApply = async () => {
+    if (!plan) return;
+    const applied = await rotationRepo.applyPlan(plan.id);
+    setPlan(applied);
+    bumpDataVersion();
+    showToast('Ciclo de rotación confirmado y activado.', 'success');
+  };
+
+  const dayNameMap = new Map(routineFull?.days.map((d) => [d.id, d.name]) ?? []);
+  const currentWeekData = plan?.plan.weeks.find((w) => w.week === previewWeek);
+
+  return (
+    <div className="px-4 pt-safe pb-nav space-y-4 animate-tg-fade">
+      <header className="flex items-center gap-3 pt-1">
+        <button
+          type="button"
+          onClick={() => popSubView()}
+          aria-label="Volver"
+          className="h-10 w-10 rounded-[12px] bg-[#15181C] border border-[#292E35] flex items-center justify-center text-[#F5F7FA] cursor-pointer"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </button>
+        <div>
+          <h1 className="text-[20px] font-black text-[#F5F7FA]">Rotación inteligente</h1>
+          <p className="text-[11px] text-[#98A2B3]">Ciclos de 4 semanas · 70% estable / 30% variable</p>
+        </div>
+      </header>
+
+      {/* Activar rotación y rutina objetivo */}
+      <Card className="space-y-3.5">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-[14px] font-bold text-[#F5F7FA]">Rotaciones automáticas</div>
+            <div className="text-[12px] text-[#98A2B3]">Mantiene progresión con variedad controlada</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setEnabled((v) => !v)}
+            className={`px-3.5 py-1.5 rounded-full text-[12px] font-bold cursor-pointer ${
+              enabled ? 'bg-[#C2FF47] text-[#0B0D0F]' : 'bg-[#1D2126] text-[#98A2B3]'
+            }`}
+          >
+            {enabled ? 'Activa' : 'Pausada'}
+          </button>
+        </div>
+
+        {routines.length > 0 && (
+          <label className="flex flex-col gap-1.5 text-[12px] font-semibold text-[#98A2B3]">
+            Rutina base
+            <select
+              value={selectedRoutineId}
+              onChange={(e) => void handleRoutineChange(e.target.value)}
+              className="h-11 rounded-[12px] bg-[#1D2126] border border-[#292E35] px-3 text-[14px] text-[#F5F7FA]"
+            >
+              {routines.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {/* Balance estable / variable */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-[13px]">
+            <span className="font-semibold text-[#F5F7FA]">Estabilidad vs Variedad</span>
+            <span className="font-bold text-[#C2FF47] tabular-nums">
+              {stablePercent}% estable · {100 - stablePercent}% variable
+            </span>
+          </div>
+          <input
+            type="range"
+            min={40}
+            max={90}
+            step={5}
+            value={stablePercent}
+            onChange={(e) => setStablePercent(Number(e.target.value))}
+            className="w-full accent-[#C2FF47]"
+          />
+        </div>
+
+        {/* Duración del ciclo */}
+        <div className="flex items-center justify-between">
+          <span className="text-[13px] font-semibold text-[#F5F7FA]">Duración del ciclo</span>
+          <div className="flex gap-1.5">
+            {[2, 4, 6].map((w) => (
+              <button
+                key={w}
+                type="button"
+                onClick={() => setWeeks(w)}
+                className={`px-3 py-1 rounded-lg text-[12px] font-bold cursor-pointer ${
+                  weeks === w ? 'bg-[#C2FF47] text-[#0B0D0F]' : 'bg-[#1D2126] text-[#98A2B3]'
+                }`}
+              >
+                {w} sem
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Reglas */}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setKeepMain((v) => !v)}
+            className={`p-3 rounded-[12px] border text-left cursor-pointer ${
+              keepMain
+                ? 'bg-[#C2FF47]/10 border-[#C2FF47]/40 text-[#F5F7FA]'
+                : 'bg-[#1D2126] border-[#292E35] text-[#98A2B3]'
+            }`}
+          >
+            <div className="text-[12px] font-bold">Mantener principales</div>
+            <div className="text-[11px] opacity-80">Fijos y favoritos intactos</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAllowCombined((v) => !v)}
+            className={`p-3 rounded-[12px] border text-left cursor-pointer ${
+              allowCombined
+                ? 'bg-[#C2FF47]/10 border-[#C2FF47]/40 text-[#F5F7FA]'
+                : 'bg-[#1D2126] border-[#292E35] text-[#98A2B3]'
+            }`}
+          >
+            <div className="text-[12px] font-bold">Ejercicios combinables</div>
+            <div className="text-[11px] opacity-80">Permitir variaciones útiles</div>
+          </button>
+        </div>
+
+        {/* Equipamiento disponible */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#98A2B3]">
+            <Sliders className="h-3.5 w-3.5" />
+            <span>Equipamiento disponible</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {equipment.map((eq) => {
+              const active = selectedEquipIds.includes(eq.id);
+              return (
+                <button
+                  key={eq.id}
+                  type="button"
+                  onClick={() =>
+                    setSelectedEquipIds((prev) =>
+                      active ? prev.filter((id) => id !== eq.id) : [...prev, eq.id],
+                    )
+                  }
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                    active
+                      ? 'bg-[#1D2126] text-[#C2FF47] border-[#C2FF47]/40'
+                      : 'bg-[#0B0D0F] text-[#667085] border-[#292E35]'
+                  }`}
+                >
+                  {eq.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex gap-2 pt-1">
+          <Button
+            fullWidth
+            loading={generating}
+            disabled={!enabled || !selectedRoutineId}
+            onClick={() => void handleGenerate(variant + 1)}
+          >
+            <Shuffle className="h-4 w-4" />
+            <span>{plan ? 'Regenerar propuesta' : 'Previsualizar mes'}</span>
+          </Button>
+        </div>
+      </Card>
+
+      {/* Previsualización mensual */}
+      {plan && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <h2 className="text-[16px] font-bold text-[#F5F7FA]">Previsualización del ciclo</h2>
+              <Badge tone={plan.status === 'applied' ? 'success' : 'warning'}>
+                {plan.status === 'applied' ? 'Aplicado' : 'Propuesta'}
+              </Badge>
+            </div>
+            {plan.status !== 'applied' && (
+              <Button size="sm" onClick={() => void handleApply()}>
+                <Check className="h-4 w-4" />
+                <span>Confirmar</span>
+              </Button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-4 gap-1.5">
+            {plan.plan.weeks.map((w) => (
+              <button
+                key={w.week}
+                type="button"
+                onClick={() => setPreviewWeek(w.week)}
+                className={`py-2 rounded-[10px] text-[12px] font-bold border cursor-pointer ${
+                  previewWeek === w.week
+                    ? 'bg-[#C2FF47] text-[#0B0D0F] border-[#C2FF47]'
+                    : 'bg-[#15181C] text-[#98A2B3] border-[#292E35]'
+                }`}
+              >
+                Semana {w.week}
+              </button>
+            ))}
+          </div>
+
+          {currentWeekData && (
+            <div className="space-y-2.5">
+              {currentWeekData.days
+                .filter((d) => d.slots.length > 0)
+                .map((d) => (
+                  <Card key={d.routineDayId} padding="sm" className="space-y-1.5">
+                    <div className="text-[13px] font-bold text-[#F5F7FA] px-1">
+                      {dayNameMap.get(d.routineDayId) ?? 'Día'}
+                    </div>
+                    {d.slots.map((slot) => {
+                      const origName = slot.originalExerciseId
+                        ? (exMap.get(slot.originalExerciseId)?.name ?? '')
+                        : '';
+                      const exName = slot.exerciseId
+                        ? (exMap.get(slot.exerciseId)?.name ?? 'Ejercicio')
+                        : origName || 'Excluido';
+                      const changed =
+                        slot.kind === 'rotated' || slot.kind === 'combined';
+                      return (
+                        <div
+                          key={slot.routineExerciseId}
+                          className="flex items-center justify-between gap-2 rounded-[10px] bg-[var(--tg-surface-2)] px-3 py-2 text-[12px]"
+                        >
+                          <div className="min-w-0">
+                            <div
+                              className={`font-semibold truncate ${
+                                slot.kind === 'excluded'
+                                  ? 'line-through text-[var(--tg-text-muted)]'
+                                  : 'text-[var(--tg-text)]'
+                              }`}
+                            >
+                              {exName}
+                            </div>
+                            {changed && origName && origName !== exName && (
+                              <div className="text-[10.5px] text-[var(--tg-accent)] truncate">
+                                Original: {origName} → Propuesta
+                              </div>
+                            )}
+                            <div className="text-[10px] text-[var(--tg-text-secondary)] truncate">
+                              {slot.reason}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {slot.originalExerciseId && slot.kind !== 'excluded' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await catalogRepo.setClassification(
+                                    slot.originalExerciseId!,
+                                    slot.kind === 'stable' ? 'rotating' : 'fixed',
+                                  );
+                                  showToast(
+                                    slot.kind === 'stable'
+                                      ? 'Ejercicio desbloqueado como rotativo.'
+                                      : 'Ejercicio bloqueado como fijo.',
+                                    'info',
+                                  );
+                                  await handleGenerate(variant + 1);
+                                }}
+                                className="px-2 py-0.5 rounded bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[10px] font-bold text-[var(--tg-text-secondary)] cursor-pointer"
+                              >
+                                {slot.kind === 'stable' ? 'Rotar' : 'Fijar'}
+                              </button>
+                            )}
+                            <Badge
+                              tone={
+                                slot.kind === 'rotated'
+                                  ? 'accent'
+                                  : slot.kind === 'combined'
+                                    ? 'info'
+                                    : slot.kind === 'excluded'
+                                      ? 'danger'
+                                      : 'neutral'
+                              }
+                            >
+                              {slot.kind === 'rotated' ? (
+                                <RefreshCw className="h-2.5 w-2.5" />
+                              ) : slot.kind === 'stable' ? (
+                                <ShieldCheck className="h-2.5 w-2.5" />
+                              ) : null}
+                              {slot.kind === 'rotated'
+                                ? 'Alternativo'
+                                : slot.kind === 'combined'
+                                  ? 'Combinado'
+                                  : slot.kind === 'excluded'
+                                    ? 'Excluido'
+                                    : 'Fijo'}
+                            </Badge>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </Card>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

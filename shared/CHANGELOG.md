@@ -1,0 +1,62 @@
+# Cambios del contrato
+
+## v1.2.0 — 2026-12-14 (RC3: servidor real en el PC, compatible con 1.1.0)
+Todo es aditivo: no se elimina ni se renombra nada. `/api/v1` y los `exerciseId` no cambian. Detalle, formato exacto del QR, flujo de primera instalación y estrategia de firma en `RC3_CONTRACT.md`.
+
+- **Superficies de red:**
+  - `local`: HTTP en 127.0.0.1:3000, con panel `/server`.
+  - `lan`: HTTPS en la IP LAN:3443 con CA local, limitada a la subred privada.
+  - `remote`: opcional y apagada; ngrok lo inicia el usuario a mano. Sin `/auth/pair`, sin panel y sin vídeos salvo `REMOTE_MEDIA=true`.
+- **Servidor:** `GET /server/info` y `GET /server/ca.pem`, ambos públicos y sin secretos.
+- **Vinculación:**
+  - QR JSON `truegym-pair` v1: `serverId`, URL LAN, código de un solo uso, caducidad y huellas TLS.
+  - Caducidad configurable (5 min por defecto). Límite de fallos que invalida los códigos activos.
+  - Re-vincular un dispositivo revoca sus refresh tokens anteriores.
+- **Sincronización inicial:**
+  - `GET /sync/initial/summary` y `POST /sync/initial/plan`.
+  - El plan clasifica cada registro como `same`, `pc_newer`, `phone_newer`, `conflict`, `duplicate`, `phone_only` o `incompatible`, con `remap` por claves naturales. No escribe nada.
+- **`GET /sync/status`** añade `complete`, `blocking` (pendientes, conflictos, rechazados del último push y vídeos pendientes), `lastPullAt` y `lastPushSummary`.
+- **Multimedia:**
+  - Rutas `/media/manifest`, `/media/exercises/{id}`, `/media/movements/{slug}`, `/media/files/{id}` (Range/206/416, ETag sha256, 304, If-Range, `?access_token=`), `/media/thumbnails/{id}` (alias `/media/files/{id}/thumb`), `/media/status`, `POST /media/download-plan` y `POST /media/downloads`.
+  - Formato de `items` alineado con `docs/frontend/MEDIA_BACKEND_REQUIREMENTS.md`: `contentType` es MIME, `license`/`source`/`author` son texto y se añaden `licenseInfo`, `attribution`, `exerciseIds` y `segments`.
+- **Código de error nuevo:** `MEDIA_LAN_ONLY` (403).
+- **Tipos nuevos en `types.ts`:** `PairingQrPayload`, `ServerInfo`, `ServerStatus`, `BackupStatus`, `InitialSync*`, `SyncCompleteness`, `Media*`.
+
+## v1.1.0 — 2026-12-14 (Release 1, compatible con la APK 1.0)
+Todos los cambios son aditivos: no se elimina ni se renombra nada, y los campos nuevos son opcionales con valor por defecto en el servidor. Reglas y ejemplos en `RELEASE_1_CONTRACT.md`.
+
+- **Recursos nuevos** (CRUD genérico y sincronización): `mobility-movements`, `warmup-plans`, `warmup-sessions`, `exercise-ratings`, `machine-settings`, `scale-captures` y `progression-decisions`.
+- **Campos nuevos:**
+  - `workouts`: `warmupSeconds`, `cooldownSeconds`, `discomfort`, `discomfortNotes`.
+  - `workout-exercises`: `discomfort`, `machineSettingId`.
+  - `workout-sets`: `warmupKind` (`general`/`approach`), `side`, `restSeconds`.
+  - `bars`: `kind`, `weightVerified`, `notes`. `weight-scales`: `kind`, `notes`.
+  - `preferences`: `warmup` (con `approach`) y `progression`. `rotation-plans`: `lockedWeeks`.
+- **`SetType` sin cambios:** una serie de aproximación es `setType:'warmup'` con `warmupKind:'approach'`.
+- **`WorkoutSummary`** (`rulesVersion: 2`) gana `timing`, `effectiveSets`, `warmupSets`, `approachSets`, `dropSets`, `excludedVolumeKg`, `notes` y `discomfort`. Los récords y kg se publican redondeados a 2 decimales.
+- **Rutas nuevas:**
+  - Calentamiento: `/warmups/generate`, `/warmups/day/{routineDayId}`, `/warmup-sessions/start|active`, `/warmup-sessions/{id}/steps/{stepId}|pause|resume|finish|skip`, `/approach-sets`.
+  - Progresión: `/progression/suggestions`, `/progression/exercises/{exerciseId}`.
+  - Rotación: `/rotations/{id}/weeks/{week}/regenerate|lock`, `/rotations/usage`.
+  - Gimnasio: `/machines/{id}/history`, `/scale-captures/{id}/file`.
+  - Estadísticas: `/stats/body|compare|muscle-sets|frequency|recovery`, `/stats/relative-strength/{exerciseId}`.
+  - Resumen y datos: `/workouts/{id}/summary`, `/backups/{name}/verify`, `/export/json`, `/export/csv`.
+  - `PATCH /preferences` (fusión parcial; equivale a `PUT`).
+- **Peticiones ampliadas:**
+  - `POST /workouts/{id}/finish` acepta `discomfort`, `discomfortNotes`, `warmupSeconds` y `cooldownSeconds`.
+  - `POST /rotations/generate` acepta `varietyPercent`.
+  - `POST /backups` acepta `label` e incluye fotos y manifiesto.
+- **`POST /sync/push`:**
+  - Responde también con `summary` (`applied`, `duplicate`, `conflict`, `rejected`, `allApplied`).
+  - Reordena cada lote por dependencias; `results` mantiene el orden de envío.
+- **Seguridad:**
+  - Los registros del catálogo global son de sólo lectura (`403 FORBIDDEN`).
+  - Límites de cuerpo por ruta.
+  - Las imágenes se validan por su firma, no sólo por `Content-Type`.
+  - `GET /backups` ya no expone rutas absolutas del sistema.
+- **Lógica compartida:** `logic/summary.ts`, `logic/warmup.ts`, `logic/approach.ts` y `logic/progression.ts`, más el catálogo `data/mobility-movements.ts` y los casos verificables `fixtures/summary.cases.json`.
+
+## v1.0.0 — 2026-12-14
+- Contrato inicial publicado.
+- `ImportIssue.resolution` incluye `as_lb`, que reinterpreta el valor original como libras sin perderlo.
+- `GET /credits` público: créditos y atribuciones (RepDB).

@@ -1,4 +1,4 @@
-# Abre el panel local en el navegador. La clave de administración viaja en el fragmento (#k=…):
+﻿# Abre el panel local en el navegador. La clave de administración viaja en el fragmento (#k=…):
 # no se envía al servidor en la URL ni queda en sus registros.
 . (Join-Path $PSScriptRoot '_TrueGymCommon.ps1')
 if (-not (Test-TgHealth)) {

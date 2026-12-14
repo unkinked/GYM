@@ -150,7 +150,9 @@ export function initialSummary(ctx: Ctx) {
   const w = get(db, "SELECT COUNT(*) AS n, MIN(started_at) AS first, MAX(started_at) AS last FROM workouts WHERE user_id = ? AND deleted_at IS NULL", userId);
   const sets = get(db, `SELECT COUNT(*) AS n, COALESCE(SUM(s.reps),0) AS reps FROM workout_sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id JOIN workouts w ON w.id = we.workout_id
                          WHERE s.user_id = ? AND s.deleted_at IS NULL AND we.deleted_at IS NULL AND w.deleted_at IS NULL`, userId);
-  const active = get(db, "SELECT id, name FROM routines WHERE user_id = ? AND deleted_at IS NULL AND archived_at IS NULL AND is_template = 0 ORDER BY updated_at DESC LIMIT 1", userId);
+  // Misma regla que /media (rc3.ts): rutina propia más reciente o, si no hay, la plantilla personal del usuario
+  const active = get(db, `SELECT id, name FROM routines WHERE user_id = ? AND deleted_at IS NULL AND archived_at IS NULL
+                          ORDER BY is_template ASC, updated_at DESC LIMIT 1`, userId);
   const media = get(db, "SELECT COUNT(*) AS n, COALESCE(SUM(size_bytes),0) AS b FROM media_assets WHERE deleted_at IS NULL AND availability = 'available' AND review_status <> 'rejected'");
   return {
     workouts: Number(w?.n ?? 0), sets: Number(sets?.n ?? 0), reps: Number(sets?.reps ?? 0),

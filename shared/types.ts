@@ -1065,7 +1065,14 @@ export interface SyncCompleteness {
 }
 
 // ------------------------------------------------------------------ Multimedia
-export type MediaTargetKind = 'exercise' | 'warmup' | 'cooldown';
+export type MediaTargetKind = 'exercise' | 'warmup' | 'cooldown' | 'shared';
+/** Avatar 3D propio (shared/AVATAR_MEDIA_CONTRACT.md). */
+export type MediaAssetType = 'rendered_video' | 'animation' | 'avatar' | 'skeleton' | 'equipment' | 'texture' | 'material' | 'thumbnail';
+export type MediaQuality = 'sd' | 'hd' | 'lod0' | 'lod1' | 'lod2';
+export type MediaAngle = 'front' | 'side' | 'back' | 'three_quarter' | 'top' | 'orbit';
+export type MediaDependencyRole = 'avatar' | 'skeleton' | 'equipment' | 'texture' | 'material' | 'rendered_from';
+export interface MediaDependency { assetId: UUID; role: MediaDependencyRole; required: boolean }
+export interface MediaSegment { exerciseId: UUID | null; movementSlug: string | null; startSeconds: number | null; endSeconds: number | null; notes: string | null }
 export type MediaReviewStatus = 'pending_review' | 'technical_ok' | 'visual_reviewed' | 'rejected';
 export interface MediaLicenseInfo { code: string; name: string; url: string | null; attributionRequired: boolean; shareAlike: boolean }
 export interface MediaItem {
@@ -1073,13 +1080,35 @@ export interface MediaItem {
   targetKind: MediaTargetKind;
   exerciseId: UUID | null;
   movementSlug: string | null;
+  /** Todos los ejercicios/movimientos que muestra el recurso (incluye el principal). */
+  exerciseIds: UUID[];
+  movementSlugs: string[];
+  segments: MediaSegment[];
+  assetType: MediaAssetType;
+  origin: 'avatar_3d' | 'third_party';
+  /** mp4 | webm | glb | gltf | webp | png | jpg | ktx2 | json */
+  format: string | null;
   title: string;
   description: string | null;
   variant: string | null;
-  angle: string | null;
-  quality: 'sd' | 'hd';
-  /** MIME: 'video/webm' | 'video/mp4'. */
+  angle: MediaAngle | string | null;
+  quality: MediaQuality;
+  /** MIME: 'video/mp4' | 'video/webm' | 'model/gltf-binary' | 'model/gltf+json' | 'image/webp' | … */
   contentType: string;
+  frameRate: number | null;
+  repetitions: number | null;
+  loopable: boolean | null;
+  /** Ids de músculo del catálogo del backend (p. ej. 'pecho', 'deltoide_anterior'). */
+  muscles: { primary: string[]; secondary: string[] } | null;
+  equipment: string[] | null;
+  materials: Record<string, string> | null;
+  extra: Record<string, unknown> | null;
+  avatarAssetId: UUID | null;
+  skeletonAssetId: UUID | null;
+  /** Recursos compartidos necesarios (se descargan una sola vez). */
+  dependencies: MediaDependency[];
+  /** El manifiesto de la app sólo contiene recursos publicados. */
+  published: boolean;
   codec: string | null;
   durationSeconds: number | null;
   sizeBytes: number | null;
@@ -1111,10 +1140,10 @@ export interface MediaDownloadPlanRequest {
   scope: MediaDownloadScope;
   routineDayId?: UUID | null;
   exerciseIds?: UUID[];
-  quality?: 'sd' | 'hd';
+  quality?: MediaQuality;
   include?: { warmups?: boolean };
   have?: Array<{ id: UUID; sha256?: string | null; version?: number | null }>;
 }
-export interface MediaDownloadPlanItem { id: UUID; action: 'download' | 'update' | 'keep'; title: string; exerciseId: UUID | null; movementSlug: string | null; url: string; thumbnailUrl: string | null; sha256: string | null; sizeBytes: number | null; version: number; reason: string }
-export interface MediaDownloadPlan { scope: MediaDownloadScope; items: MediaDownloadPlanItem[]; counts: { download: number; update: number; keep: number }; totalBytes: number; downloadBytes: number; surface: ServerSurface; lanPreferred: boolean; missingExerciseIds: UUID[] }
-export interface MediaStatus { manifestVersion: number; available: number; missing: number; totalBytes: number; byKind: Record<string, number>; coverage: { exercises: number; withVideo: number; withoutVideo: UUID[] } }
+export interface MediaDownloadPlanItem { id: UUID; action: 'download' | 'update' | 'keep'; assetType: MediaAssetType; title: string; exerciseId: UUID | null; movementSlug: string | null; url: string; thumbnailUrl: string | null; sha256: string | null; sizeBytes: number | null; version: number; reason: string }
+export interface MediaDownloadPlan { scope: MediaDownloadScope; items: MediaDownloadPlanItem[]; counts: { download: number; update: number; keep: number }; totalBytes: number; downloadBytes: number; surface: ServerSurface; lanPreferred: boolean; missingExerciseIds: UUID[]; /** Dependencias obligatorias aún no publicadas (no ofrecer la animación 3D). */ unavailableDependencies: UUID[] }
+export interface MediaStatus { manifestVersion: number; available: number; missing: number; /** Importados y sin publicar. */ pendingReview: number; totalBytes: number; byKind: Record<string, number>; byType: Record<string, number>; coverage: { exercises: number; withVideo: number; withoutVideo: UUID[] } }

@@ -1,4 +1,4 @@
-# Elimina la regla de firewall de TRUE Gym (requiere PowerShell como administrador).
+﻿# Elimina la regla de firewall de TRUE Gym (requiere PowerShell como administrador).
 [CmdletBinding(SupportsShouldProcess = $true)]
 param([int]$Port = 3443)
 $name = "TRUE Gym LAN (HTTPS $Port)"

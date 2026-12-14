@@ -1,4 +1,4 @@
-# OPCIONAL — NO SE HA EJECUTADO. Sólo si quieres que TRUE Gym arranque al iniciar sesión en Windows.
+﻿# OPCIONAL — NO SE HA EJECUTADO. Sólo si quieres que TRUE Gym arranque al iniciar sesión en Windows.
 # Crea un acceso directo en tu carpeta "Inicio" del usuario (no crea servicios ni tareas programadas,
 # no necesita administrador y se deshace con Disable-TrueGymAutostart.ps1).
 # El servidor no impide la suspensión ni el apagado del equipo.

@@ -1,4 +1,4 @@
-# Crea y verifica una copia de seguridad (base + fotos + inventario multimedia, sin duplicar vídeos).
+﻿# Crea y verifica una copia de seguridad (base + fotos + inventario multimedia, sin duplicar vídeos).
 #   Backup-TrueGym.ps1            crea copia
 #   Backup-TrueGym.ps1 -List      lista copias
 #   Backup-TrueGym.ps1 -Verify    verifica la última

@@ -854,10 +854,10 @@ paths:
   /media/manifest:
     get:
       tags: [Multimedia]
-      summary: Manifiesto de la biblioteca (paquetes + recursos disponibles). Con sinceVersion devuelve sólo cambios y retirados
+      summary: Manifiesto de la biblioteca del avatar 3D (sólo recursos disponibles y PUBLICADOS). Con sinceVersion devuelve sólo cambios y retirados
       parameters:
-        - { name: kind, in: query, schema: { type: string, enum: [exercise, warmup, cooldown] } }
-        - { name: quality, in: query, schema: { type: string, enum: [sd, hd] } }
+        - { name: kind, in: query, schema: { type: string, enum: [exercise, warmup, cooldown, shared] } }
+        - { name: quality, in: query, schema: { type: string, enum: [sd, hd, lod0, lod1, lod2] } }
         - { name: sinceVersion, in: query, schema: { type: integer, minimum: 0 } }
       responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/MediaManifest' } } } } } } }
   /media/exercises/{exerciseId}:
@@ -909,7 +909,7 @@ paths:
   /media/download-plan:
     post:
       tags: [Multimedia]
-      summary: Plan de descarga sin duplicados (mismo SHA-256 ⇒ keep). Registra lo que el dispositivo quiere para el estado de sincronización
+      summary: Plan de descarga sin duplicados (mismo SHA-256 ⇒ keep). Añade una sola vez y primero las dependencias compartidas (avatar, esqueleto, equipamiento). Registra lo que el dispositivo quiere para el estado de sincronización
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: '#/components/schemas/MediaDownloadPlanRequest' } } }
@@ -1532,16 +1532,31 @@ components:
       type: object
       properties:
         id: { type: string, format: uuid }
-        targetKind: { type: string, enum: [exercise, warmup, cooldown] }
+        targetKind: { type: string, enum: [exercise, warmup, cooldown, shared] }
         exerciseId: { type: [string, 'null'] }
         movementSlug: { type: [string, 'null'] }
         exerciseIds: { type: array, items: { type: string } }
         movementSlugs: { type: array, items: { type: string } }
+        segments: { type: array, items: { type: object, properties: { exerciseId: { type: [string, 'null'] }, movementSlug: { type: [string, 'null'] }, startSeconds: { type: [number, 'null'] }, endSeconds: { type: [number, 'null'] }, notes: { type: [string, 'null'] } } } }
+        assetType: { type: string, enum: [rendered_video, animation, avatar, skeleton, equipment, texture, material, thumbnail] }
+        origin: { type: string, enum: [avatar_3d, third_party] }
+        format: { type: [string, 'null'], examples: [mp4, glb] }
+        frameRate: { type: [number, 'null'] }
+        repetitions: { type: [integer, 'null'] }
+        loopable: { type: [boolean, 'null'] }
+        muscles: { type: [object, 'null'], properties: { primary: { type: array, items: { type: string } }, secondary: { type: array, items: { type: string } } } }
+        equipment: { type: [array, 'null'], items: { type: string } }
+        materials: { type: [object, 'null'], additionalProperties: { type: string } }
+        extra: { type: [object, 'null'] }
+        avatarAssetId: { type: [string, 'null'] }
+        skeletonAssetId: { type: [string, 'null'] }
+        dependencies: { type: array, items: { type: object, properties: { assetId: { type: string, format: uuid }, role: { type: string, enum: [avatar, skeleton, equipment, texture, material, rendered_from] }, required: { type: boolean } } } }
+        published: { type: boolean }
         title: { type: string }
         variant: { type: [string, 'null'] }
         angle: { type: [string, 'null'] }
-        quality: { type: string, enum: [sd, hd] }
-        contentType: { type: string, examples: [video/webm, video/mp4] }
+        quality: { type: string, enum: [sd, hd, lod0, lod1, lod2] }
+        contentType: { type: string, examples: [video/mp4, video/webm, model/gltf-binary, image/webp] }
         codec: { type: [string, 'null'] }
         durationSeconds: { type: [number, 'null'] }
         sizeBytes: { type: [integer, 'null'] }
@@ -1576,8 +1591,10 @@ components:
         manifestVersion: { type: integer }
         available: { type: integer }
         missing: { type: integer }
+        pendingReview: { type: integer }
         totalBytes: { type: integer }
         byKind: { type: object, additionalProperties: { type: integer } }
+        byType: { type: object, additionalProperties: { type: integer } }
         coverage: { type: object, properties: { exercises: { type: integer }, withVideo: { type: integer }, withoutVideo: { type: array, items: { type: string } } } }
     MediaDownloadPlanRequest:
       type: object
@@ -1586,20 +1603,21 @@ components:
         scope: { type: string, enum: [routine, day, week, warmups, favorites, exercises, missing, updated, all] }
         routineDayId: { type: [string, 'null'], format: uuid }
         exerciseIds: { type: array, items: { type: string, format: uuid } }
-        quality: { type: string, enum: [sd, hd] }
+        quality: { type: string, enum: [sd, hd, lod0, lod1, lod2] }
         include: { type: object, properties: { warmups: { type: boolean } } }
         have: { type: array, items: { type: object, required: [id], properties: { id: { type: string, format: uuid }, sha256: { type: [string, 'null'] }, version: { type: [integer, 'null'] } } } }
     MediaDownloadPlan:
       type: object
       properties:
         scope: { type: string }
-        items: { type: array, items: { type: object, properties: { id: { type: string }, action: { type: string, enum: [download, update, keep] }, url: { type: string }, sha256: { type: [string, 'null'] }, sizeBytes: { type: [integer, 'null'] }, version: { type: integer }, reason: { type: string } } } }
+        items: { type: array, items: { type: object, properties: { id: { type: string }, action: { type: string, enum: [download, update, keep] }, assetType: { type: string }, url: { type: string }, sha256: { type: [string, 'null'] }, sizeBytes: { type: [integer, 'null'] }, version: { type: integer }, reason: { type: string } } } }
         counts: { type: object, properties: { download: { type: integer }, update: { type: integer }, keep: { type: integer } } }
         totalBytes: { type: integer }
         downloadBytes: { type: integer }
         surface: { type: string, enum: [local, lan, remote] }
         lanPreferred: { type: boolean }
         missingExerciseIds: { type: array, items: { type: string } }
+        unavailableDependencies: { type: array, items: { type: string }, description: Dependencias obligatorias aún no publicadas }
     SyncCompleteness:
       description: Campos añadidos por RC3 a GET /sync/status. complete=true sólo si los cuatro contadores de blocking son 0
       type: object

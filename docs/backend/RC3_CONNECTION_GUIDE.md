@@ -61,7 +61,7 @@ Si Windows muestra el aviso «¿Permitir acceso a Node.js?» la primera vez, mar
 3. En la app: **Vincular con mi PC (QR)** → escanear. Alternativa: **Código manual**, con la URL LAN y el código `XXXX-XXXX` que muestra el panel.
 4. La app comprueba la identidad del servidor con la huella de la CA del QR, vincula el dispositivo y muestra el resumen de datos del PC (41 entrenamientos, 704 series…).
 5. El panel muestra «Vinculado: <nombre del teléfono>». Si no lo reconoces, pulsa **Revocar**.
-6. La app descarga el historial (`/sync/pull`), te pide confirmar perfil y rutina, y ofrece descargar los vídeos de la rutina (sólo por Wi‑Fi si así lo configuras).
+6. La app descarga el historial (`/sync/pull`), te pide confirmar perfil y rutina, y ofrece descargar las animaciones del avatar 3D de la rutina en cuanto existan y estén publicadas. Hoy no hay ninguna: la app sigue usando sus ilustraciones.
 
 **Seguridad:**
 
@@ -89,7 +89,7 @@ Límites del plan gratuito de ngrok, consultados el 2026‑12‑14 en ngrok.com/
 - hasta 3 endpoints en línea;
 - una página intermedia de aviso para navegadores. La app la evita enviando la cabecera `ngrok-skip-browser-warning` o un User‑Agent propio.
 
-Con 1 GB/mes los vídeos agotarían el plan. Por eso la superficie remota **no sirve vídeos** (`REMOTE_MEDIA=false`) ni permite vincular. Sólo sirve la API autenticada para sincronizar entrenamientos.
+Con 1 GB/mes las animaciones y los vídeos agotarían el plan. Por eso la superficie remota **no sirve archivos multimedia** (`REMOTE_MEDIA=false`) ni permite vincular. Sólo sirve la API autenticada para sincronizar entrenamientos.
 
 Si algún día lo quieres activar (pasos manuales tuyos):
 
@@ -120,6 +120,6 @@ Ver `shared/RC3_CONTRACT.md` §9. En resumen:
 - **Manuales:** desde el panel o con `Backup-TrueGym.ps1`.
 - **Contenido de cada copia:**
   - base de datos (`VACUUM INTO`) y fotos;
-  - `media-manifest.json`, con el inventario y SHA‑256 de los vídeos (los vídeos no se duplican; se recuperan de `data/media` o de sus fuentes, listadas en `RC3_MEDIA_LICENSES.md`);
+  - `media-manifest.json`, con el inventario y SHA‑256 de la biblioteca del avatar. Los archivos pesados no se duplican: están en `backend/data/media`; guarda también una copia de los paquetes originales de Antigravity.
   - `server/identity.json`.
 - **Restaurar:** `npm run restore -- <copia>`, con el servidor detenido. La base actual se conserva como `*.before-restore-*`. Para probar sin tocar nada: `npm run restore -- <copia> --target <otra-ruta.db>`.

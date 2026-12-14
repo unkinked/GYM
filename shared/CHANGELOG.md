@@ -19,6 +19,13 @@ Todo es aditivo: no se elimina ni se renombra nada. `/api/v1` y los `exerciseId`
 - **Multimedia:**
   - Rutas `/media/manifest`, `/media/exercises/{id}`, `/media/movements/{slug}`, `/media/files/{id}` (Range/206/416, ETag sha256, 304, If-Range, `?access_token=`), `/media/thumbnails/{id}` (alias `/media/files/{id}/thumb`), `/media/status`, `POST /media/download-plan` y `POST /media/downloads`.
   - Formato de `items` alineado con `docs/frontend/MEDIA_BACKEND_REQUIREMENTS.md`: `contentType` es MIME, `license`/`source`/`author` son texto y se añaden `licenseInfo`, `attribution`, `exerciseIds` y `segments`.
+- **Multimedia = avatar 3D propio** (decisión del usuario, mismo día). No se usan vídeos de personas reales. Detalle en `AVATAR_MEDIA_CONTRACT.md`.
+  - `MediaItem` añade `assetType` (`rendered_video`, `animation`, `avatar`, `skeleton`, `equipment`, `texture`, `material`, `thumbnail`), `origin`, `format`, `frameRate`, `repetitions`, `loopable`, `muscles`, `equipment`, `materials`, `extra`, `avatarAssetId`, `skeletonAssetId`, `dependencies` y `published`.
+  - `targetKind` admite `shared` y `quality` admite `lod0`/`lod1`/`lod2`.
+  - El manifiesto sólo contiene recursos publicados (revisados en el panel).
+  - `download-plan` añade las dependencias compartidas una sola vez y antes de lo que las usa, e informa `unavailableDependencies`.
+  - `/media/status` añade `pendingReview` y `byType`.
+  - Formatos: MP4 H.264, WebM, GLB/glTF, WebP/PNG/JPG/KTX2 y JSON de materiales.
 - **Código de error nuevo:** `MEDIA_LAN_ONLY` (403).
 - **Tipos nuevos en `types.ts`:** `PairingQrPayload`, `ServerInfo`, `ServerStatus`, `BackupStatus`, `InitialSync*`, `SyncCompleteness`, `Media*`.
 

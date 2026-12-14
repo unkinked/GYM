@@ -2,6 +2,14 @@
 
 Backend local y offline-first. Corre en el PC con Windows y la app Android lo usa para sincronizar. La app guarda sus propios datos, así que sigue funcionando con el PC apagado.
 
+> **RC3 (1.2.0): este PC es el servidor real.**
+> - Arranque y parada: `server-tools\` (doble clic en `TrueGym-Start.cmd` y `TrueGym-Stop.cmd`).
+> - Panel: `http://localhost:3000/server`.
+> - Teléfono: HTTPS LAN en el puerto 3443, vinculado con un QR.
+> - Multimedia: avatar 3D propio (`npm run media:import`).
+>
+> Guías: `RC3_CONNECTION_GUIDE.md`, `RC3_SERVER_REPORT.md`, `AVATAR_3D_RESEARCH.md`, `RC3_MEDIA_LICENSES.md`. Contratos: `shared/RC3_CONTRACT.md` y `shared/AVATAR_MEDIA_CONTRACT.md`.
+
 ## Stack y decisiones
 
 | Elemento | Elección | Motivo |
@@ -79,7 +87,9 @@ npm start              # http://localhost:3000  (docs en /docs); también hace l
 npm run dev            # modo desarrollo con recarga
 npm test               # pruebas
 npm run typecheck
-npm run pair           # código de vinculación para el teléfono (10 min)
+npm run pair           # código de vinculación manual (mejor: QR desde el panel /server)
+npm run media:import -- <paquete> [--dry-run]   # importar un paquete del avatar 3D (queda sin publicar hasta revisarlo en el panel)
+npm run media:coverage # regenera shared/RC3_MEDIA_COVERAGE.json (sólo lectura)
 npm run import:routine # plantilla de rutina personal (después de vincular)
 npm run import:hevy -- "$HOME\Downloads\workout_data.csv" "$HOME\Downloads\measurement_data.csv"           # vista previa
 npm run import:hevy -- "...\workout_data.csv" "...\measurement_data.csv" --create-user --decisions ..\docs\backend\hevy-decisiones.json --commit  # confirmar con la revisión
@@ -90,15 +100,21 @@ npm run restore -- <nombre>          # con el servidor DETENIDO; conserva la bas
 npm run restore -- <nombre> --target C:\ruta\prueba.db --photos-target C:\ruta\fotos   # restauración aislada para probar
 ```
 
-Para conectar desde el teléfono en la misma red Wi-Fi, usar `http://<IP-del-PC>:3000/api/v1` (la IP se ve con `ipconfig`). La primera vez Windows puede pedir permiso en el firewall para redes **privadas**; no hay que abrir puertos del router.
+**RC3:**
+- El teléfono se conecta por **HTTPS** a `https://<IP-LAN>:3443/api/v1`. La IP se detecta sola y llega al teléfono en el QR, junto con la huella de la CA local.
+- `http://localhost:3000` sólo escucha en este PC.
+- Falta la regla de firewall mínima (`server-tools\Add-TrueGymFirewallRule.ps1`, como administrador). No está aplicada: necesita tu autorización.
+- No hay que abrir puertos del router.
 
 ### Acceso remoto opcional con ngrok gratuito (manual)
 
 El backend **no** abre túneles por sí mismo. Si el usuario lo decide:
 
-1. Instala ngrok y ejecuta `ngrok http 3000`.
-2. Pone la URL obtenida en `PUBLIC_URL` dentro de `.env` y reinicia el servidor.
-3. En la app configura esa URL como servidor remoto.
+Pasos de RC3 (detalle y límites del plan gratuito en `RC3_CONNECTION_GUIDE.md` §6):
+
+1. En `.env`, pon `REMOTE_ENABLED=true` y `PUBLIC_URL=https://<tu-dominio>.ngrok-free.app`, y reinicia. La superficie remota escucha en `127.0.0.1:3001`. Allí no hay panel, no se puede vincular y no se sirven vídeos.
+2. Ejecuta `ngrok http --url=<tu-dominio>.ngrok-free.app 127.0.0.1:3001`.
+3. Genera un QR nuevo en el panel para que incluya `urls.remote`.
 
 Mientras el túnel esté activo, cualquiera con la URL puede llegar al servidor. Las rutas siguen protegidas por token y rate limit. El túnel se cierra deteniendo ngrok.
 

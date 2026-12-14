@@ -28,8 +28,14 @@ export interface Rc3Deps {
 }
 
 // ------------------------------------------------------------------ Ejercicios de la rutina (para planes y cobertura)
+/**
+ * Rutina activa: la propia (no plantilla) no archivada más reciente; si no hay, la plantilla personal del usuario
+ * (la rutina semanal importada se guarda como plantilla personal con user_id, ver importPersonalTemplate).
+ */
+export const ACTIVE_ROUTINE_SQL = `SELECT id, name FROM routines WHERE user_id = ? AND deleted_at IS NULL AND archived_at IS NULL
+                                   ORDER BY is_template ASC, updated_at DESC LIMIT 1`;
 export function activeRoutineId(db: DB, userId: string): string | null {
-  const r = get(db, 'SELECT id FROM routines WHERE user_id = ? AND deleted_at IS NULL AND archived_at IS NULL AND is_template = 0 ORDER BY updated_at DESC LIMIT 1', userId);
+  const r = get(db, ACTIVE_ROUTINE_SQL, userId);
   return r ? String(r.id) : null;
 }
 

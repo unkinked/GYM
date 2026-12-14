@@ -112,7 +112,8 @@ El QR **nunca** contiene contraseñas, JWT, refresh tokens, claves privadas ni c
 | `GET /server/api/devices` | Dispositivos vinculados. |
 | `POST /server/api/devices/{id}/revoke` | Revoca un dispositivo. |
 | `GET /server/api/backups` · `POST /server/api/backups` · `POST /server/api/backups/{name}/verify` | Listar, crear y verificar copias. |
-| `GET /server/api/media` · `POST /server/api/media/scan` | Biblioteca y reinventario (recalcula SHA‑256). |
+| `GET /server/api/media` · `POST /server/api/media/scan` | Biblioteca completa, incluido lo no publicado, y reinventario (recalcula SHA‑256). |
+| `POST /server/api/media/{id}/review` | `{ reviewStatus?, reviewNotes?, published? }`: aprobar y publicar, retirar o rechazar un recurso del avatar. Sólo se publica lo disponible con revisión `technical_ok` o `visual_reviewed` (si no, `409 INVALID_STATE`). |
 | `GET /server/api/events?level=error` | Errores recientes, sin datos personales. |
 | `POST /server/api/connectivity` | Autodiagnóstico: puertos, IP LAN, TLS, perfil de red, regla de firewall. |
 
@@ -126,10 +127,10 @@ El QR **nunca** contiene contraseñas, JWT, refresh tokens, claves privadas ni c
 |---|---|---|
 | 1 | **Bienvenida** | Opciones: «Vincular con mi PC (QR)» (principal), «Código manual» y «Continuar sin conexión». |
 | 2 | **Vincular** | §2.2. |
-| 3 | **Recuperar datos del servidor** | `GET /sync/initial/summary` muestra lo que hay en el PC: entrenamientos, series, rutina, rango de fechas y vídeos disponibles. Botón «Recuperar». |
+| 3 | **Recuperar datos del servidor** | `GET /sync/initial/summary` muestra lo que hay en el PC: entrenamientos, series, rutina, rango de fechas y recursos del avatar disponibles. Botón «Recuperar». |
 | 4 | **Descarga del historial** | `GET /sync/pull?cursor=` desde cero, en páginas de 500, hasta `hasMore:false`. Respeta el orden de dependencias (catálogo → rutina → entrenamientos → series). |
 | 5 | **Perfil** | Sólo si `GET /profile` devuelve `null` o campos vacíos. Nunca se inventan edad, grasa corporal ni datos nutricionales. |
-| 6 | **Confirmar rutina** | Muestra la rutina activa recuperada (`GET /routines`; la activa es la no archivada y no plantilla actualizada más recientemente, la misma que usa `/sync/initial/summary.activeRoutine`). Si el usuario edita algo, se hace con push normal. |
+| 6 | **Confirmar rutina** | Muestra la rutina activa recuperada (`GET /routines`; la activa es la rutina propia no archivada más reciente o, si no hay ninguna, la plantilla personal del usuario (así se guarda la rutina semanal importada); es la misma que devuelve `/sync/initial/summary.activeRoutine`). Si el usuario edita algo, se hace con push normal. |
 | 7 | **Biblioteca multimedia** | `POST /media/download-plan` con `scope:"routine"`. Muestra tamaño total y descarga sólo por Wi‑Fi si la preferencia lo pide. |
 | 8 | **Listo** | Si el PC no está disponible, la app funciona sin conexión con lo descargado y sincroniza al volver. |
 
@@ -204,37 +205,42 @@ Además:
 
 ---
 
-## 5. Biblioteca multimedia
+## 5. Biblioteca multimedia (avatar 3D propio)
 
-Los archivos están en `backend/data/media/{exercises,warmups,cooldowns,thumbnails,manifests,licenses}`. Los metadatos están en SQLite (sin Base64). Los vídeos, las fotos privadas (`data/photos`) y los archivos de administración (`data/server`) están en carpetas separadas.
+> **Cambio de estrategia (2026-12-14):** todas las demostraciones las protagoniza el **avatar anatómico 3D de TRUE Gym**, producido por Antigravity. **No se usan vídeos de personas reales.** Los descargados en el ensayo están en `backend/data/media-quarantine/`, sin publicar ni servir. Formatos, identificadores, esqueleto, músculos, materiales, ángulos y el paquete de entrega se definen en **`shared/AVATAR_MEDIA_CONTRACT.md`**.
+
+Los archivos están en `backend/data/media/{avatars,skeletons,animations,equipment,textures,materials,rendered,thumbnails,manifests,licenses,incoming}`. Los metadatos están en SQLite (sin Base64). El avatar, el esqueleto y el equipamiento se guardan **una vez** y se referencian como dependencias.
 
 ### 5.1 `GET /api/v1/media/manifest`
 
-- **Query:** `kind=exercise|warmup|cooldown`, `quality=sd|hd`, `sinceVersion=<n>`.
-- **Respuesta** (`MediaManifest`), compatible con la propuesta de Antigravity (`docs/frontend/MEDIA_BACKEND_REQUIREMENTS.md`):
+- **Query:** `kind=exercise|warmup|cooldown|shared`, `quality=sd|hd|lod0|lod1|lod2`, `sinceVersion=<n>`.
+- **Respuesta** (`MediaManifest`). Ejemplo de un vídeo renderizado del avatar:
 
 ```json
-{ "data": { "manifestVersion": 7, "generatedAt": "…",
-  "packs": [ { "id": "pack-rutina", "name": "Rutina activa", "quality": "sd", "itemCount": 18, "totalBytes": 9500000, "sha256": "…", "updatedAt": "…" } ],
-  "items": [ { "id": "uuid", "targetKind": "exercise", "exerciseId": "uuid", "movementSlug": null, "title": "…", "variant": "demo",
-               "contentType": "video/webm", "codec": "vp9", "angle": null, "quality": "sd", "resolution": "1280x720", "width": 1280, "height": 720,
-               "orientation": "landscape", "hasAudio": false, "durationSeconds": 7.1, "sizeBytes": 389315, "sha256": "hex", "version": 1,
-               "availability": "available", "reviewStatus": "technical_ok",
-               "author": "FitnessScape", "license": "CC-BY-3.0", "licenseInfo": { "code": "CC-BY-3.0", "name": "CC BY 3.0", "url": "…", "attributionRequired": true, "shareAlike": false },
-               "attribution": "«Bench press - exercise demonstration video» por FitnessScape, CC BY 3.0, vía Wikimedia Commons",
-               "source": "Wikimedia Commons", "sourceUrl": "https://commons.wikimedia.org/wiki/File:…",
+{ "data": { "manifestVersion": 12, "generatedAt": "…",
+  "packs": [ { "id": "pack-rutina", "name": "Rutina activa", "quality": "sd", "itemCount": 9, "totalBytes": 9500000, "sha256": "…", "updatedAt": "…", "itemIds": ["…"] } ],
+  "items": [ { "id": "uuid", "assetType": "rendered_video", "origin": "avatar_3d", "format": "mp4", "targetKind": "exercise",
+               "exerciseId": "uuid", "exerciseIds": ["uuid"], "movementSlug": null, "movementSlugs": [], "segments": [],
+               "title": "Press inclinado con mancuernas (¾)", "angle": "three_quarter", "quality": "sd",
+               "contentType": "video/mp4", "codec": "avc1.64001f", "width": 720, "height": 720, "resolution": "720x720", "orientation": "square",
+               "durationSeconds": 8, "frameRate": 30, "repetitions": 2, "loopable": true, "hasAudio": false,
+               "muscles": { "primary": ["pecho"], "secondary": ["deltoide_anterior", "triceps"] }, "equipment": ["dumbbell-v1", "incline-bench-v1"],
+               "materials": null, "extra": null, "avatarAssetId": null, "skeletonAssetId": null,
+               "dependencies": [ { "assetId": "uuid-anim", "role": "rendered_from", "required": false } ],
+               "sizeBytes": 1450000, "sha256": "hex", "version": 1, "availability": "available", "published": true, "reviewStatus": "visual_reviewed",
+               "author": "Antigravity (TRUE Gym)", "license": "TRUEGYM-OWN", "licenseInfo": { "code": "TRUEGYM-OWN", "name": "Obra propia de TRUE Gym…", "url": null, "attributionRequired": false, "shareAlike": false },
+               "attribution": "", "source": "Antigravity · avatar-2026-12-20", "sourceUrl": "",
                "url": "/api/v1/media/files/uuid", "thumbnailUrl": "/api/v1/media/thumbnails/uuid", "updatedAt": "…" } ],
   "removed": [] }, "meta": { "count": 1 } }
 ```
 
 **Notas:**
 
-- `items` sólo incluye recursos `availability:"available"` y no rechazados.
-- Un mismo archivo puede mostrar varios ejercicios: `exerciseIds` los lista todos (el principal es `exerciseId`) y `segments` describe los adicionales. `/media/exercises/{id}` y los planes de descarga usan `exerciseIds`.
-- `reviewStatus`: `visual_reviewed` (se comprobó visualmente que es el ejercicio) o `technical_ok` (título, descripción del autor y miniatura coherentes; ver `reviewNotes`).
-- Con `sinceVersion`, `items` contiene lo cambiado y `removed` los ids retirados desde esa versión.
-- `contentType` es un MIME: `video/webm` (VP8/VP9) o `video/mp4` (H.264). Sin FFmpeg en el PC, RC3 sirve los WebM originales, que Android WebView reproduce. Si en el futuro se convierte a MP4, el recurso cambia de `sha256` y sube `version`.
-- **La app debe mostrar `attribution`** en la ficha del ejercicio (las licencias CC‑BY/CC‑BY‑SA lo exigen).
+- `items` sólo incluye recursos **disponibles, publicados** (aprobados en el panel) y no rechazados. Hoy no hay ninguno.
+- Las animaciones (`assetType:"animation"`, GLB) declaran en `dependencies` su esqueleto, su avatar y su equipamiento. La app los descarga una sola vez.
+- `exerciseIds` lista todos los ejercicios que muestra el recurso; `segments` describe los adicionales (`alsoShows`).
+- Con `sinceVersion`, `items` trae lo cambiado y `removed` los ids retirados (borrados, rechazados, sin archivo o despublicados).
+- Si un recurso de terceros (p. ej. equipamiento CC BY) trae `attribution`, la app debe mostrarla en los créditos.
 
 ### 5.2 Rutas
 
@@ -244,8 +250,8 @@ Los archivos están en `backend/data/media/{exercises,warmups,cooldowns,thumbnai
 | `GET /media/exercises/{exerciseId}` | Recursos de un ejercicio (`[]` si no hay). |
 | `GET /media/movements/{movementSlug}` | Recursos de un movimiento de calentamiento/vuelta a la calma. |
 | `GET` / `HEAD /media/files/{id}` | Binario. `Accept-Ranges: bytes`, `206` + `Content-Range`, `416` fuera de rango, `ETag: "<sha256>"`, `If-None-Match` → `304`, `If-Range`, `X-Content-SHA256`, `Cache-Control: private, max-age=31536000, immutable`. |
-| `GET /media/files/{id}/thumb` = `GET /media/thumbnails/{id}` | Miniatura JPEG. |
-| `GET /media/status` | `{ manifestVersion, available, missing, totalBytes, byKind, coverage }` |
+| `GET /media/files/{id}/thumb` = `GET /media/thumbnails/{id}` | Miniatura (WebP, JPEG o PNG, según el archivo). |
+| `GET /media/status` | `{ manifestVersion, available, missing, pendingReview, totalBytes, byKind, byType, coverage }` |
 | `POST /media/download-plan` | §5.3 |
 | `POST /media/downloads` | Confirma descargas verificadas: `{ items: [{ id, sha256 }] }`. Si el SHA‑256 no coincide → `rejected`. |
 
@@ -273,11 +279,13 @@ Los archivos están en `backend/data/media/{exercises,warmups,cooldowns,thumbnai
 - `updated`: sólo lo que cambió.
 - `all`.
 
-**Respuesta:** `{ items: [{ id, action: "download"|"update"|"keep", url, sha256, sizeBytes, version, reason }], counts, totalBytes, downloadBytes, surface, lanPreferred }`.
+**Respuesta:** `{ items: [{ id, action: "download"|"update"|"keep", assetType, url, sha256, sizeBytes, version, reason }], counts, totalBytes, downloadBytes, surface, lanPreferred, missingExerciseIds, unavailableDependencies }`.
 
 **Reglas:**
 
 - Un archivo con el mismo `sha256` es siempre `keep`: nunca se vuelve a descargar.
+- **Dependencias compartidas:** el plan añade una sola vez, y antes de lo que las usa, el avatar, el esqueleto, el equipamiento y las texturas de las animaciones seleccionadas. `unavailableDependencies` lista las obligatorias aún no publicadas: en ese caso la app no ofrece la animación 3D, pero sí el vídeo prerenderizado si existe.
+- `missingExerciseIds`: ejercicios del ámbito sin vídeo ni animación del avatar publicados.
 - **Reanudar:** la app pide `Range: bytes=<recibidos>-` con `If-Range: "<sha256>"`. Si el archivo cambió, el servidor responde `200` completo.
 - **Integridad:** la app calcula el SHA‑256 del archivo completo. Si no coincide, lo descarta y lo reintenta una vez.
 - **Preferir LAN:** si la petición llega por `remote` y `REMOTE_MEDIA=false`, el plan marca `lanPreferred: true` y `/media/files` responde `403 MEDIA_LAN_ONLY`.
@@ -296,7 +304,7 @@ Cada copia es una carpeta con:
 
 - `true-gym.db` (VACUUM INTO);
 - `photos/`;
-- `media-manifest.json` (inventario con SHA‑256; **no** se duplican los vídeos);
+- `media-manifest.json` (inventario con SHA‑256; **no** se duplican los archivos multimedia pesados);
 - `manifest.json` con hashes.
 
 ---
@@ -320,7 +328,7 @@ Contiene:
 - red: IP LAN, adaptador y perfil;
 - TLS: huellas y caducidad;
 - base de datos: tamaño, versión de esquema, integridad y conteos (entrenamientos, series, repeticiones);
-- multimedia: vídeos disponibles o faltantes, bytes en disco, cobertura;
+- multimedia: recursos del avatar publicados, pendientes de revisión o faltantes, bytes en disco, cobertura;
 - dispositivos: total, activos y última sincronización;
 - copias: la última y el número total;
 - remoto: configurado y alcanzable;

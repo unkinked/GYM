@@ -13,11 +13,13 @@ import { join, resolve } from 'node:path';
 import { buildApp, type ServerContext } from './app.js';
 import { loadConfig } from './config.js';
 import { initEvents, recordEvent } from './modules/events.js';
-import { detectLan, ensureTls } from './modules/server-host.js';
+import { adminKey, detectLan, ensureTls } from './modules/server-host.js';
 import type { SurfaceState } from './routes/panel.js';
 
 const config = loadConfig();
 initEvents(config.LOG_DIR);
+// Clave del panel creada al arrancar (los scripts de server-tools la necesitan para el estado y la parada ordenada)
+adminKey(config);
 const surfaces: SurfaceState[] = [];
 const ctx: ServerContext = { startedAt: new Date().toISOString(), lan: () => detectLan(config), surfaces: () => surfaces };
 const apps: FastifyInstance[] = [];

@@ -67,13 +67,15 @@ export function createPairingCode(db: DB, ttlMinutes = 10, method: 'qr' | 'manua
 export function pairingStatus(db: DB, id: string) {
   const r = get(db, 'SELECT p.id, p.method, p.expires_at, p.used_at, p.used_by_device_id, d.name AS device_name, d.platform FROM pairing_codes p LEFT JOIN devices d ON d.id = p.used_by_device_id WHERE p.id = ?', id);
   if (!r) return null;
-  const status = r.used_at ? 'paired' : String(r.expires_at) < nowIso() ? 'expired' : 'pending';
+  const status = r.used_at ? 'paired' : String(r.expires_at) <= nowIso() ? 'expired' : 'pending';
   return { id: String(r.id), method: r.method, status, expiresAt: r.expires_at, pairedAt: r.used_at ?? null, device: r.used_by_device_id ? { id: r.used_by_device_id, name: r.device_name, platform: r.platform } : null };
 }
 
 /** Invalida todos los códigos activos (p. ej. tras demasiados intentos fallidos o desde el panel). */
 export function invalidatePairingCodes(db: DB): number {
-  return Number(run(db, 'UPDATE pairing_codes SET expires_at = ? WHERE used_at IS NULL AND expires_at > ?', nowIso(), nowIso()).changes);
+  // Caducidad en el pasado: un intento en el mismo milisegundo ya no la cumple
+  const past = new Date(Date.now() - 1000).toISOString();
+  return Number(run(db, 'UPDATE pairing_codes SET expires_at = ? WHERE used_at IS NULL AND expires_at > ?', past, nowIso()).changes);
 }
 
 function issueTokens(db: DB, cfg: Config, userId: string, deviceId: string) {
@@ -121,7 +123,7 @@ export function authRoutes(app: FastifyInstance, db: DB, cfg: Config): void {
     const body = parse(pairSchema, req.body);
     const result = transaction(db, () => {
       const code = get(db, 'SELECT * FROM pairing_codes WHERE code_hash = ?', sha256(normalizeCode(body.pairingCode)));
-      if (!code || code.used_at || String(code.expires_at) < nowIso()) return { failed: true as const };
+      if (!code || code.used_at || String(code.expires_at) <= nowIso()) return { failed: true as const };
       run(db, 'UPDATE pairing_codes SET used_at = ?, used_by_device_id = ? WHERE code_hash = ?', nowIso(), body.deviceId, code.code_hash);
       const via = code.method ? String(code.method) : 'cli';
       let user = get(db, 'SELECT id FROM users ORDER BY created_at LIMIT 1');

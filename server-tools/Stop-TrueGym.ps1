@@ -1,4 +1,4 @@
-# Detiene TRUE Gym de forma ordenada (cierra conexiones y la base de datos).
+﻿# Detiene TRUE Gym de forma ordenada (cierra conexiones y la base de datos).
 # Sólo actúa sobre el proceso registrado en backend\data\server\running.json.
 . (Join-Path $PSScriptRoot '_TrueGymCommon.ps1')
 

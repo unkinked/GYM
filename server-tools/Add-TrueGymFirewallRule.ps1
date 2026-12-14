@@ -1,4 +1,4 @@
-# PREPARADO — NO SE HA EJECUTADO. Requiere tu autorización expresa y una consola de PowerShell "como administrador".
+﻿# PREPARADO — NO SE HA EJECUTADO. Requiere tu autorización expresa y una consola de PowerShell "como administrador".
 #
 # Regla mínima de entrada para que el teléfono llegue al servidor por la red de casa:
 #   - sólo el programa node.exe que ejecuta TRUE Gym

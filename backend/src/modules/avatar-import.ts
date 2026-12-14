@@ -11,7 +11,7 @@ import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, 
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { type DB, transaction } from '../db/database.js';
-import { EXERCISES, exerciseId } from '../seed/catalog.js';
+import { EXERCISES, MUSCLES, exerciseId } from '../seed/catalog.js';
 import { MOBILITY_MOVEMENTS } from '../../../shared/data/mobility-movements.js';
 import { ASSET_TYPES, FORMAT_MIME, TYPE_DIR, TYPE_FORMATS, mediaAssetId, safeMediaPath, scanMedia, sha256File, upsertAsset, upsertLicense, type AssetType } from './media.js';
 
@@ -40,7 +40,8 @@ const assetSchema = z.object({
   width: z.number().int().positive().max(8192).nullable().optional(),
   height: z.number().int().positive().max(8192).nullable().optional(),
   hasAudio: z.boolean().nullable().optional(),
-  muscles: z.object({ primary: z.array(slug).max(30), secondary: z.array(slug).max(30) }).nullable().optional(),
+  /** Ids de músculo del catálogo del backend (p. ej. pecho, deltoide_anterior, triceps). */
+  muscles: z.object({ primary: z.array(z.string().regex(/^[a-z0-9_]+$/)).max(30), secondary: z.array(z.string().regex(/^[a-z0-9_]+$/)).max(30) }).nullable().optional(),
   equipment: z.array(slug).max(20).nullable().optional(),
   materials: z.record(z.string(), z.string().max(40)).nullable().optional(),
   extra: z.record(z.string(), z.unknown()).nullable().optional(),
@@ -91,6 +92,7 @@ export async function importAvatarPackage(db: DB, mediaDir: string, packageDir: 
   const errors: string[] = [];
   const warnings: string[] = [];
   const slugs = new Set(EXERCISES.map((e) => e.slug));
+  const muscleSlugs = new Set(MUSCLES.map(([s]) => s));
   const movements = new Set((MOBILITY_MOVEMENTS as Array<{ slug: string }>).map((m) => m.slug));
   const keys = new Set(pkg.assets.map((a) => a.key));
   const licenseCodes = new Set([OWN_LICENSE.code, ...(pkg.licenses ?? []).map((l) => l.code)]);
@@ -104,6 +106,7 @@ export async function importAvatarPackage(db: DB, mediaDir: string, packageDir: 
     if (!a.file.toLowerCase().endsWith(`.${fmt}`)) { errors.push(`${where} la extensión no coincide con format`); continue; }
     if (a.exercise && !slugs.has(a.exercise)) errors.push(`${where} ejercicio desconocido en el catálogo: ${a.exercise}`);
     if (a.movement && !movements.has(a.movement)) errors.push(`${where} movimiento desconocido: ${a.movement}`);
+    for (const m of [...(a.muscles?.primary ?? []), ...(a.muscles?.secondary ?? [])]) if (!muscleSlugs.has(m)) errors.push(`${where} músculo desconocido en el catálogo: ${m}`);
     for (const x of a.alsoShows ?? []) if ((x.exercise && !slugs.has(x.exercise)) || (x.movement && !movements.has(x.movement))) errors.push(`${where} alsoShows con id desconocido`);
     if (a.kind === 'exercise' && !a.exercise) errors.push(`${where} kind=exercise exige "exercise"`);
     if ((a.kind === 'warmup' || a.kind === 'cooldown') && !a.movement) errors.push(`${where} kind=${a.kind} exige "movement"`);
@@ -150,9 +153,20 @@ export async function importAvatarPackage(db: DB, mediaDir: string, packageDir: 
   transaction(db, () => {
     upsertLicense(db, OWN_LICENSE);
     for (const l of pkg.licenses ?? []) upsertLicense(db, l);
-    // Compartidos primero para que las dependencias existan al registrar lo que las usa
-    const rank = (t: string) => (t === 'rendered_video' ? 3 : t === 'animation' ? 2 : 1);
-    for (const f of [...files].sort((x, y) => rank(x.a.type) - rank(y.a.type))) {
+    // Orden topológico: cada dependencia se registra antes que lo que la usa
+    const byKey = new Map(files.map((f) => [f.a.key, f]));
+    const ordered: typeof files = [];
+    const placed = new Set<string>();
+    const place = (k: string) => {
+      if (placed.has(k)) return;
+      placed.add(k);
+      const f = byKey.get(k);
+      if (!f) return; // dependencia ya registrada en la base
+      for (const d of f.a.dependencies ?? []) place(d.key);
+      ordered.push(f);
+    };
+    for (const f of files) place(f.a.key);
+    for (const f of ordered) {
       const a = f.a;
       const fmt = a.format.toLowerCase();
       const id = upsertAsset(db, {

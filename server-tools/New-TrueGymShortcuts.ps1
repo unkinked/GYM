@@ -1,4 +1,4 @@
-# OPCIONAL: crea en el Escritorio accesos directos "TRUE Gym - Iniciar", "Detener", "Panel" y "Estado".
+﻿# OPCIONAL: crea en el Escritorio accesos directos "TRUE Gym - Iniciar", "Detener", "Panel" y "Estado".
 # Sólo crea archivos .lnk en tu Escritorio; no cambia nada más.
 [CmdletBinding(SupportsShouldProcess = $true)]
 param()

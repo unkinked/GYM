@@ -1,4 +1,4 @@
-# Funciones comunes de los scripts de TRUE Gym (se carga con dot-sourcing).
+﻿# Funciones comunes de los scripts de TRUE Gym (se carga con dot-sourcing).
 # Rutas resueltas desde la ubicación del script: funcionan con espacios en las carpetas.
 $ErrorActionPreference = 'Stop'
 $script:TgRoot    = Split-Path -Parent $PSScriptRoot

@@ -1,4 +1,4 @@
-# Inicia el servidor TRUE Gym en segundo plano (ventana oculta) y espera a que responda.
+﻿# Inicia el servidor TRUE Gym en segundo plano (ventana oculta) y espera a que responda.
 #   powershell -ExecutionPolicy Bypass -File "server-tools\Start-TrueGym.ps1"
 # - Si hay migraciones pendientes, primero crea y verifica una copia; si falla, NO migra ni arranca.
 # - No abre puertos del router, no crea túneles, no cambia el firewall y no impide la suspensión del PC.
@@ -45,5 +45,6 @@ if ($p.HasExited -or -not (Test-TgHealth)) {
   if (Test-Path -LiteralPath $err) { Get-Content -LiteralPath $err -Tail 15 }
   exit 1
 }
-Write-Host "TRUE Gym en marcha (PID $($p.Id))." -ForegroundColor Green
+$st = Get-TgState
+Write-Host "TRUE Gym en marcha (PID del servidor $(if ($st) { $st.pid } else { $p.Id }))." -ForegroundColor Green
 & (Join-Path $PSScriptRoot 'Status-TrueGym.ps1') -Brief

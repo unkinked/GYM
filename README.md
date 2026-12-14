@@ -1,5 +1,7 @@
 # TRUE Gym
 
+**Para continuar el desarrollo, lee [AGENTS.md](AGENTS.md).** Incluye pendientes, investigación del avatar y pruebas de sincronización.
+
 Aplicación Android de entrenamiento y servidor personal para Windows. Clona este repositorio completo o descarga el ZIP de main. Mantén las carpetas juntas porque ambos proyectos importan código de shared.
 
 - **frontend/** contiene React, Vite y el proyecto Android de Capacitor.

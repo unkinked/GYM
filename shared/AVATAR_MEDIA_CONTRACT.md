@@ -152,7 +152,7 @@ paquete-2026-12-20/
 **Importación en el PC:**
 
 ```powershell
-cd "C:\Users\Aprendiz Programador\Documents\TRUE\backend"
+cd ".\backend"
 npm run media:import -- "C:\ruta\paquete-2026-12-20" --dry-run
 npm run media:import -- "C:\ruta\paquete-2026-12-20"
 ```

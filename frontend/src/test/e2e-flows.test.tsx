@@ -52,12 +52,12 @@ describe('Recorrido integral de pantallas y flujos de TRUE Gym', () => {
     );
     expect(screen.getByText(/Excluido: Farmer Walk/i)).toBeInTheDocument();
 
-    // 3. Navegar a Entrenar e iniciar una sesión
+    // 3. Navegar a Entrenar e iniciar la sesión recomendada del día (independiente del día)
     fireEvent.click(screen.getByRole('button', { name: /Entrenar/i }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /Comenzar Pecho y Hombro/i })).toBeInTheDocument(),
+      expect(screen.getAllByRole('button', { name: /^Comenzar /i }).length).toBeGreaterThan(0),
     );
-    fireEvent.click(screen.getByRole('button', { name: /Comenzar Pecho y Hombro/i }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^Comenzar /i })[0]);
 
     // Verificar tabla de series y completar la serie 1 con el botón de una mano
     await waitFor(() =>

@@ -1,16 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
+  Lock,
   RefreshCw,
   ShieldCheck,
   Shuffle,
   Sliders,
+  Unlock,
 } from 'lucide-react';
 import type { Equipment, Exercise, RotationPlan, Routine } from '@/types/api';
+import type { SyncConflictItem } from '@/types/app';
 import { Badge } from '@/design-system/Badge';
 import { Button } from '@/design-system/Button';
 import { Card } from '@/design-system/Card';
+import { db } from '@/persistence/db';
 import { catalogRepo } from '@/repositories/catalogRepo';
 import { profileRepo } from '@/repositories/profileRepo';
 import { rotationRepo } from '@/repositories/rotationRepo';
@@ -37,6 +42,12 @@ export const RotationScreen: React.FC = () => {
   const [plan, setPlan] = useState<RotationPlan | null>(null);
   const [previewWeek, setPreviewWeek] = useState(1);
   const [generating, setGenerating] = useState(false);
+  const [rotationConflict, setRotationConflict] = useState<SyncConflictItem | null>(null);
+
+  const loadRotationConflicts = async () => {
+    const conflicts = await db.syncConflicts.toArray();
+    setRotationConflict(conflicts.find((c) => c.entity === 'rotation-plans') ?? null);
+  };
 
   useEffect(() => {
     const load = async () => {
@@ -57,9 +68,16 @@ export const RotationScreen: React.FC = () => {
         setSelectedRoutineId(rList[0].id);
         const full = await routineRepo.getRoutineFull(rList[0].id);
         setRoutineFull(full);
-        const applied = await rotationRepo.getAppliedPlan(rList[0].id);
-        if (applied) setPlan(applied);
+        const current = await rotationRepo.fetchCurrentPlan(rList[0].id);
+        if (current.plan) {
+          setPlan(current.plan);
+          if (current.currentWeek) setPreviewWeek(current.currentWeek);
+        } else {
+          const applied = await rotationRepo.getAppliedPlan(rList[0].id);
+          if (applied) setPlan(applied);
+        }
       }
+      await loadRotationConflicts();
     };
     void load();
   }, []);
@@ -67,7 +85,9 @@ export const RotationScreen: React.FC = () => {
   const handleRoutineChange = async (id: string) => {
     setSelectedRoutineId(id);
     setRoutineFull(await routineRepo.getRoutineFull(id));
-    setPlan(await rotationRepo.getAppliedPlan(id));
+    const current = await rotationRepo.fetchCurrentPlan(id);
+    setPlan(current.plan ?? (await rotationRepo.getAppliedPlan(id)));
+    if (current.currentWeek) setPreviewWeek(current.currentWeek);
   };
 
   const handleGenerate = async (nextVariant: number) => {
@@ -77,10 +97,11 @@ export const RotationScreen: React.FC = () => {
       await profileRepo.updatePreferences({
         rotation: { stablePercent, cycleWeeks: weeks },
       });
-      const generated = await rotationRepo.generateLocalPlan({
+      const generated = await rotationRepo.generatePlan({
         routineId: selectedRoutineId,
         weeks,
         stablePercent,
+        varietyPercent: 100 - stablePercent,
         variant: nextVariant,
         availableEquipmentIds: selectedEquipIds,
         keepMainExercises: keepMain,
@@ -101,6 +122,57 @@ export const RotationScreen: React.FC = () => {
     setPlan(applied);
     bumpDataVersion();
     showToast('Ciclo de rotación confirmado y activado.', 'success');
+  };
+
+  const handleToggleWeekLock = async (weekNum: number) => {
+    if (!plan) return;
+    const isLocked = (plan.lockedWeeks ?? []).includes(weekNum);
+    const updated = await rotationRepo.toggleWeekLock(plan.id, weekNum, !isLocked);
+    if (updated) {
+      setPlan(updated);
+      showToast(
+        isLocked ? `Semana ${weekNum} desbloqueada.` : `Semana ${weekNum} bloqueada.`,
+        'info',
+      );
+    }
+  };
+
+  const handleRegenerateWeek = async (weekNum: number) => {
+    if (!plan) return;
+    try {
+      const updated = await rotationRepo.regenerateWeek(plan.id, weekNum);
+      if (updated) {
+        setPlan(updated);
+        showToast(`Semana ${weekNum} regenerada sin alterar las demás.`, 'success');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo regenerar esa semana.', 'warning');
+    }
+  };
+
+  const handleResolveRotationConflict = async (keep: 'server' | 'client') => {
+    if (!rotationConflict) return;
+    if (keep === 'server') {
+      const serverPlan = rotationConflict.serverData as unknown as RotationPlan;
+      if (serverPlan?.id) {
+        await db.rotationPlans.put(serverPlan);
+        await db.rotationPlans.update(rotationConflict.entityId, { status: 'discarded' });
+        setPlan(serverPlan);
+      }
+    } else {
+      const clientPlan = rotationConflict.clientData as unknown as RotationPlan;
+      if (clientPlan?.id) {
+        await rotationRepo.applyPlan(clientPlan.id);
+        setPlan(await db.rotationPlans.get(clientPlan.id) ?? clientPlan);
+      }
+    }
+    await db.syncConflicts.delete(rotationConflict.id);
+    setRotationConflict(null);
+    bumpDataVersion();
+    showToast(
+      keep === 'server' ? 'Se conservó el plan aplicado del PC.' : 'Se mantuvo tu plan local.',
+      'success',
+    );
   };
 
   const dayNameMap = new Map(routineFull?.days.map((d) => [d.id, d.name]) ?? []);
@@ -268,6 +340,30 @@ export const RotationScreen: React.FC = () => {
         </div>
       </Card>
 
+      {rotationConflict && (
+        <Card className="border-[#FFB454]/45 bg-[#FFB454]/10 space-y-2.5">
+          <div className="flex items-center gap-2 text-[#FFB454] font-bold text-[13.5px]">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>Conflicto de plan de rotación en este ciclo</span>
+          </div>
+          <p className="text-[12px] text-[#F5F7FA] leading-relaxed">
+            Existe un plan aplicado en el PC y otro aplicado sin conexión para la misma semana de inicio. Elige cuál deseas conservar.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void handleResolveRotationConflict('server')}
+            >
+              Usar plan del PC
+            </Button>
+            <Button size="sm" onClick={() => void handleResolveRotationConflict('client')}>
+              Mantener local
+            </Button>
+          </div>
+        </Card>
+      )}
+
       {/* Previsualización mensual */}
       {plan && (
         <div className="space-y-3">
@@ -287,20 +383,53 @@ export const RotationScreen: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-4 gap-1.5">
-            {plan.plan.weeks.map((w) => (
-              <button
-                key={w.week}
-                type="button"
-                onClick={() => setPreviewWeek(w.week)}
-                className={`py-2 rounded-[10px] text-[12px] font-bold border cursor-pointer ${
-                  previewWeek === w.week
-                    ? 'bg-[#C2FF47] text-[#0B0D0F] border-[#C2FF47]'
-                    : 'bg-[#15181C] text-[#98A2B3] border-[#292E35]'
-                }`}
-              >
-                Semana {w.week}
-              </button>
-            ))}
+            {plan.plan.weeks.map((w) => {
+              const wkLocked = (plan.lockedWeeks ?? []).includes(w.week);
+              return (
+                <button
+                  key={w.week}
+                  type="button"
+                  onClick={() => setPreviewWeek(w.week)}
+                  className={`py-2 rounded-[10px] text-[12px] font-bold border cursor-pointer flex items-center justify-center gap-1 ${
+                    previewWeek === w.week
+                      ? 'bg-[#C2FF47] text-[#0B0D0F] border-[#C2FF47]'
+                      : 'bg-[#15181C] text-[#98A2B3] border-[#292E35]'
+                  }`}
+                >
+                  {wkLocked && <Lock className="h-3 w-3 shrink-0" />}
+                  <span>Sem {w.week}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void handleToggleWeekLock(previewWeek)}
+            >
+              {(plan.lockedWeeks ?? []).includes(previewWeek) ? (
+                <>
+                  <Unlock className="h-3.5 w-3.5" />
+                  <span>Desbloquear sem {previewWeek}</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>Bloquear sem {previewWeek}</span>
+                </>
+              )}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={(plan.lockedWeeks ?? []).includes(previewWeek)}
+              onClick={() => void handleRegenerateWeek(previewWeek)}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Regenerar sem {previewWeek}</span>
+            </Button>
           </div>
 
           {currentWeekData && (
@@ -319,6 +448,13 @@ export const RotationScreen: React.FC = () => {
                       const exName = slot.exerciseId
                         ? (exMap.get(slot.exerciseId)?.name ?? 'Ejercicio')
                         : origName || 'Excluido';
+                      const combinedName = slot.combinedWith?.exerciseId
+                        ? (exMap.get(slot.combinedWith.exerciseId)?.name ?? 'Alternativa')
+                        : '';
+                      const displayTitle =
+                        slot.kind === 'combined' && slot.combinedWith
+                          ? `${exName} (${slot.sets ?? 0}) + ${combinedName} (${slot.combinedWith.sets})`
+                          : exName;
                       const changed =
                         slot.kind === 'rotated' || slot.kind === 'combined';
                       return (
@@ -334,7 +470,7 @@ export const RotationScreen: React.FC = () => {
                                   : 'text-[var(--tg-text)]'
                               }`}
                             >
-                              {exName}
+                              {displayTitle}
                             </div>
                             {changed && origName && origName !== exName && (
                               <div className="text-[10.5px] text-[var(--tg-accent)] truncate">

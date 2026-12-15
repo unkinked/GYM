@@ -63,7 +63,24 @@ Cada secuencia incluye 3 fotogramas clave (`phase-1.webp` posición inicial, `ph
 
 ---
 
-## 4. Transparencia sobre recursos pendientes
+## 4. Pipeline del Avatar 3D Propio y Clips Piloto (Post-RC3 · 2026-12-15)
 
-- **Videos MP4 H.264 / WebM:** Actualmente existen **0 videos MP4/WebM empaquetados dentro de la APK** para mantener el peso controlado y porque no se incluyeron grabaciones de terceros sin licencia verificada. El componente `ExerciseMediaPlayer` y el servicio `mediaService.ts` están completamente preparados para reproducir y almacenar en caché paquetes MP4/WebM descargados desde el servidor personal del usuario (ver `docs/frontend/MEDIA_BACKEND_REQUIREMENTS.md`).
-- **Ejercicios y calentamientos sin secuencia multifase dedicada:** Muestran una vista anatómica 3D profesional con resaltado de músculos principales y secundarios en vivo (`AnatomyViewer` / `ExerciseMusclePreview`) junto con las instrucciones técnicas disponibles, sin figuras de palitos ni reproductores vacíos.
+Conforme a la decisión definitiva del usuario (**cero vídeos de personas reales**; todas las demostraciones las protagoniza el avatar anatómico 3D propio de TRUE Gym), se auditaron por separado las licencias de herramienta, malla base, esqueleto, texturas/materiales, equipamiento y animaciones:
+
+| Componente | Recurso / Herramienta | Versión / Fecha | URL oficial verificada | Autor | Licencia exacta (verificada) | Redistribución en app | Atribución requerida |
+|---|---|---|---|---|---|---|---|
+| **Motor de modelado, rigging y render** | **Blender** (portátil) | `4.2.9 LTS` (2025-04-15, hash `a10f621e649a`) | https://download.blender.org/release/Blender4.2/blender-4.2.9-windows-x64.zip | Blender Foundation | **GPL v3** para el ejecutable. Los renders MP4, WebP, GLB y `.blend` creados pertenecen al autor y **no** heredan GPL. | Sí (sin restricción copyleft sobre salidas) | No |
+| **Malla base humana y esqueleto** | **MPFB2** (MakeHuman Plugin for Blender — `game_engine` 53 huesos) | Build `20261010` / tag `v2.0.18` (2026-10-11), verificado 2026-12-15 | https://github.com/makehumancommunity/mpfb2 (`LICENSE.ASSETS.md` y `LICENSE.CODE.md`) y https://extensions.blender.org/add-ons/mpfb | MakeHuman Community | Código del complemento: **GPL v3**. **Malla base, targets y esqueletos del núcleo (`LICENSE.ASSETS.md`): Creative Commons CC0 1.0 Universal** (renuncia completa de derechos, verificada en fuente primaria). | Sí (malla derivada GLB, esqueleto y renders redistribuibles libremente) | No |
+| **Materiales y zonas musculares** | Shaders PBR procedurales TRUE Gym (`#3A3D40`, `#14181C`, `#C4FF43`, `#3F6B16`) | v1 (2026-12-15) | `frontend/avatar-pipeline/build_avatar_pilots.py` | TRUE Gym Studio | **`TRUEGYM-OWN`** (obra propia generada por script reproducible). | Sí | No |
+| **Equipamiento 3D** | `dumbbell-v1`, `incline-bench-v1`, `barbell-olympic-v1`, `plate-20kg-v1`, `squat-rack-v1` | v1 (2026-12-15) | `frontend/avatar-pipeline/build_avatar_pilots.py` | TRUE Gym Studio | **`TRUEGYM-OWN`** (modelado procedural propio en Blender sin marcas comerciales). | Sí | No |
+| **Animaciones y clips piloto MP4/GLB** | `press-inclinado-mancuernas`, `curl-mancuernas`, `sentadilla-barra` | v1 (2026-12-15) | `frontend/avatar-pipeline/build_avatar_pilots.py` | TRUE Gym Studio | **`TRUEGYM-OWN`** (fotogramas clave biomecánicos originales con solver analítico IK de 2 huesos). | Sí | No |
+
+### Fuentes 3D descartadas (y motivos registrados)
+- **Mixamo (Adobe):** descartado por requerir cuenta Adobe y prohibir redistribuir recursos individuales.
+- **Z-Anatomy:** descartado para la malla del avatar por cláusula **CC BY-SA 4.0** (ShareAlike).
+- **Modelos de equipamiento de Sketchfab:** descartados porque la descarga requiere crear cuenta y conlleva atribución CC BY de terceros; se modeló equipamiento propio limpio en Blender.
+- **Vídeos de personas reales (Wikimedia Commons):** descartados por decisión explícita del usuario; los 11 archivos del ensayo anterior permanecen aislados y sin publicar en `backend/data/media-quarantine/`.
+
+### Estado de revisión técnica
+- Los 3 clips piloto generados (`press-inclinado-mancuernas`, `curl-mancuernas`, `sentadilla-barra`) incluyen `extra.needsVisualReview: true` y entran al backend como `technical_ok` **sin publicar** hasta que el usuario los apruebe visualmente en `http://localhost:3000/server` (no se presentan como técnica certificada ni como cobertura publicada hasta su aprobación explícita).
+- Los binarios pesados generados (`.mp4`, `.glb`, `.webp`) se mantienen fuera de Git (`frontend/avatar-pipeline/.gitignore` ignora `out/`) y pueden reproducirse en cualquier momento ejecutando `frontend/avatar-pipeline/run-pilots.ps1`.

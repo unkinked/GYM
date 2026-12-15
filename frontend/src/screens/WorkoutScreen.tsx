@@ -168,6 +168,8 @@ export const WorkoutScreen: React.FC = () => {
     void load();
   }, [activeWorkout?.workout.id]);
 
+  const exercisesKey = activeWorkout?.exercises.map((e) => `${e.id}:${e.exerciseId}`).join(',') ?? '';
+
   useEffect(() => {
     if (!activeWorkout) return;
     const loadPrev = async () => {
@@ -182,7 +184,7 @@ export const WorkoutScreen: React.FC = () => {
       setPrevSetsMap(nextMap);
     };
     void loadPrev();
-  }, [activeWorkout?.workout.id, activeWorkout?.exercises.length]);
+  }, [activeWorkout?.workout.id, exercisesKey]);
 
   const exMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
   const muscleMap = useMemo(() => new Map(muscles.map((m) => [m.id, m])), [muscles]);
@@ -866,6 +868,39 @@ export const WorkoutScreen: React.FC = () => {
                       <span className="text-[11px] text-[var(--tg-text-secondary)] tabular-nums">
                         {doneCount}/{we.sets.length} series completadas
                       </span>
+                      {we.rotation && (
+                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10.5px] font-semibold text-[var(--tg-accent)]">
+                            {we.rotation.kind === 'rotated'
+                              ? `Rotación semana ${we.rotation.week} · sustituye a ${
+                                  exMap.get(we.rotation.originalExerciseId)?.name ?? 'original'
+                                }`
+                              : `Rotación semana ${we.rotation.week} · combinado (${
+                                  we.rotation.plannedSets ?? we.sets.length
+                                } ser)`}
+                          </span>
+                          {we.exerciseId !== we.rotation.originalExerciseId && (
+                            <button
+                              type="button"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                const origName =
+                                  exMap.get(we.rotation!.originalExerciseId)?.name ?? 'original';
+                                void replaceExercise(
+                                  we.id,
+                                  we.rotation!.originalExerciseId,
+                                  `Vuelto a ${origName} solo para esta sesión`,
+                                ).then(() => {
+                                  showToast(`Vuelto a ${origName} solo para hoy.`, 'info');
+                                });
+                              }}
+                              className="text-[10px] font-bold underline text-[var(--tg-text-secondary)] hover:text-[var(--tg-text)] cursor-pointer"
+                            >
+                              Volver al original
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </button>
                   <Button variant="ghost" size="icon" onClick={() => setTipsEx(ex)} aria-label="Técnica">
@@ -937,6 +972,39 @@ export const WorkoutScreen: React.FC = () => {
                   <h2 className="font-display text-[19px] font-bold text-[var(--tg-text)] leading-snug mt-1">
                     {currentExercise.name}
                   </h2>
+                  {currentWe.rotation && (
+                    <div className="mt-1.5 flex items-center justify-between gap-2 rounded-[10px] bg-[var(--tg-accent-soft)] border border-[var(--tg-accent-border)] px-2.5 py-1.5">
+                      <span className="text-[11px] font-semibold text-[var(--tg-accent)] leading-tight">
+                        {currentWe.rotation.kind === 'rotated'
+                          ? `Rotación semana ${currentWe.rotation.week} · sustituye a ${
+                              exMap.get(currentWe.rotation.originalExerciseId)?.name ?? 'original'
+                            }`
+                          : `Rotación semana ${currentWe.rotation.week} · combinado (${
+                              currentWe.rotation.plannedSets ?? currentWe.sets.length
+                            } ser · ${
+                              exMap.get(currentWe.rotation.originalExerciseId)?.name ?? 'original'
+                            })`}
+                      </span>
+                      {currentWe.exerciseId !== currentWe.rotation.originalExerciseId && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const origId = currentWe.rotation!.originalExerciseId;
+                            const origName = exMap.get(origId)?.name ?? 'ejercicio original';
+                            await replaceExercise(
+                              currentWe.id,
+                              origId,
+                              `Vuelto a ${origName} solo para esta sesión`,
+                            );
+                            showToast(`Vuelto a ${origName} solo para esta sesión.`, 'info');
+                          }}
+                          className="shrink-0 px-2 py-1 rounded-[8px] bg-[var(--tg-surface)] border border-[var(--tg-border)] text-[10.5px] font-bold text-[var(--tg-text)] cursor-pointer active:scale-95"
+                        >
+                          Volver al original
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 

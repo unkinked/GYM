@@ -316,7 +316,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
     setPairStatus('verifying');
     setPairMessage(null);
     try {
-      const info = await apiClient.probeServerInfo(check.normalizedUrl);
+      const info = await apiClient.probeServerInfo(check.normalizedUrl, expectedCaSha256);
       if (expectedServerId && info.serverId && info.serverId !== expectedServerId) {
         setPairStatus('error');
         setPairMessage('Servidor no verificado: el identificador del servidor no coincide con el QR.');
@@ -380,6 +380,15 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
     setPairMessage(null);
     try {
       await updateSettings({ serverUrl: verifiedCandidate.serverUrl });
+      await storageService.setPinnedServer({
+        serverId: verifiedCandidate.serverId,
+        serverName: verifiedCandidate.serverName,
+        serverUrl: verifiedCandidate.serverUrl,
+        remoteUrl: null,
+        caSha256: verifiedCandidate.caSha256,
+        certSha256: null,
+        pinnedAt: new Date().toISOString(),
+      });
       const deviceId = await storageService.getDeviceId();
       await apiClient.pair({
         pairingCode: verifiedCandidate.pairingCode,

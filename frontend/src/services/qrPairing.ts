@@ -74,7 +74,14 @@ export function validateServerUrl(
     return {
       ok: false,
       error:
-        'En un teléfono Android, localhost apunta al propio teléfono y no a tu PC. Usa la IP Wi-Fi local de tu PC (ej. http://192.168.x.x:3000/api/v1).',
+        'En un teléfono Android, localhost apunta al propio teléfono y no a tu PC. Usa la dirección HTTPS LAN de tu PC (ej. https://192.168.x.x:3443/api/v1).',
+    };
+  }
+  if (native && parsed.protocol !== 'https:') {
+    return {
+      ok: false,
+      error:
+        'Por seguridad, Android exige HTTPS con la CA local verificada por QR (puerto 3443). No se permiten credenciales por HTTP sin cifrar.',
     };
   }
 

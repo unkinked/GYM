@@ -1,0 +1,9 @@
+# Archivos pesados generados localmente (GLB, MP4, WebP, PNG) — nunca subir a Git
+out/
+*.mp4
+*.webm
+*.glb
+*.blend
+*.blend1
+__pycache__/
+*.pyc

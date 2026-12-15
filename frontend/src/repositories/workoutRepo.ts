@@ -25,6 +25,7 @@ import { calculateEffectiveLoadKg, estimate1RM, toKg } from '@/utils/weights';
 import { nowIso } from '@/utils/uuid';
 import { softDeleteSynced, upsertSynced } from './baseRepo';
 import { profileRepo } from './profileRepo';
+import { rotationRepo } from './rotationRepo';
 
 export interface WorkoutFull {
   workout: Workout;
@@ -59,7 +60,7 @@ export const workoutRepo = {
       .filter((e) => !e.deletedAt)
       .sort((a, b) => a.position - b.position);
 
-    const exercises = await Promise.all(
+    const exercises: Array<WorkoutExercise & { sets: WorkoutSet[] }> = await Promise.all(
       weList.map(async (we) => {
         const sets = (await db.workoutSets.where('workoutExerciseId').equals(we.id).toArray())
           .filter((s) => !s.deletedAt)
@@ -67,6 +68,38 @@ export const workoutRepo = {
         return { ...we, sets };
       }),
     );
+
+    // Enriquecer transitoriamente (no se guarda ni se envía en sync) con los metadatos del plan de rotación aplicado
+    if (workout.routineDayId) {
+      const prefs = await profileRepo.getPreferences();
+      const rot = await rotationRepo.getRotationForDay(
+        workout.routineDayId,
+        workout.startedAt,
+        prefs.timezone,
+      );
+      if (rot) {
+        const slotOf = new Map(rot.slots.map((s) => [s.routineExerciseId, s]));
+        for (const e of exercises) {
+          const s = e.routineExerciseId ? slotOf.get(e.routineExerciseId) : undefined;
+          if (!s || s.kind === 'stable' || s.kind === 'excluded' || !s.originalExerciseId) continue;
+          const planned =
+            e.exerciseId === s.exerciseId
+              ? s.sets
+              : s.combinedWith && e.exerciseId === s.combinedWith.exerciseId
+                ? s.combinedWith.sets
+                : null;
+          if (planned === null) continue; // el usuario volvió al original o cambió a mano
+          e.rotation = {
+            planId: rot.planId,
+            week: rot.week,
+            kind: s.kind,
+            originalExerciseId: s.originalExerciseId,
+            plannedSets: planned,
+            reason: s.reason,
+          };
+        }
+      }
+    }
 
     return { workout, exercises };
   },
@@ -97,8 +130,10 @@ export const workoutRepo = {
     routineDayId?: string | null;
     routineExercises?: RoutineExercise[];
     preferredUnit?: WeightUnit;
+    startedAt?: string;
+    applyRotation?: boolean;
   }): Promise<WorkoutFull> {
-    const ts = nowIso();
+    const ts = params.startedAt ?? nowIso();
     const prefs = await profileRepo.getPreferences();
     const unit = params.preferredUnit ?? prefs.weightUnit;
     const bodyweightKg = await profileRepo.getLatestWeightKg();
@@ -120,78 +155,148 @@ export const workoutRepo = {
       summary: null,
     });
 
-    const activeRoutineExs = (params.routineExercises ?? []).filter(
-      (re) => re.isActive && re.exerciseId,
-    );
+    let sourceRoutineExs = params.routineExercises;
+    if (!sourceRoutineExs && params.routineDayId) {
+      sourceRoutineExs = (
+        await db.routineExercises.where('routineDayId').equals(params.routineDayId).toArray()
+      )
+        .filter((re) => !re.deletedAt)
+        .sort((a, b) => a.position - b.position);
+    }
+
+    const activeRoutineExs = (sourceRoutineExs ?? [])
+      .filter((re) => re.isActive && re.exerciseId)
+      .sort((a, b) => a.position - b.position);
+
+    // Aplicar plan de rotación vigente (status === 'applied') en la fecha local del usuario
+    const rot =
+      params.routineDayId && params.applyRotation !== false
+        ? await rotationRepo.getRotationForDay(params.routineDayId, ts, prefs.timezone)
+        : null;
+    const slotOf = new Map((rot?.slots ?? []).map((s) => [s.routineExerciseId, s]));
 
     const exercises: Array<WorkoutExercise & { sets: WorkoutSet[] }> = [];
+    let pos = 0;
 
-    for (let i = 0; i < activeRoutineExs.length; i++) {
-      const re = activeRoutineExs[i];
-      const exercise = re.exerciseId ? await db.exercises.get(re.exerciseId) : undefined;
-      if (!exercise) continue;
+    for (const re of activeRoutineExs) {
+      const slot = slotOf.get(re.id);
+      if (slot?.kind === 'excluded') continue;
 
-      const we = await upsertSynced<WorkoutExercise>(
-        db.workoutExercises,
-        'workoutExercises',
-        'workout-exercises',
-        {
-          workoutId: workout.id,
-          exerciseId: exercise.id,
-          routineExerciseId: re.id,
-          position: i,
-          supersetGroup: re.supersetGroup,
-          machineId: null,
-          notes: re.notes,
-        },
-      );
+      const entries: Array<{
+        exerciseId: string;
+        setsCount: number;
+        rotation?: WorkoutExercise['rotation'];
+      }> = [];
 
-      const prevSets = await this.getPreviousExerciseSets(exercise.id, workout.id);
-      const numSets = Math.max(1, re.setsMin ?? 3);
-      const sets: WorkoutSet[] = [];
-
-      for (let s = 0; s < numSets; s++) {
-        const prev = prevSets[s] ?? prevSets[prevSets.length - 1];
-        const wVal = prev?.weightValue ?? null;
-        const wUnit = prev?.weightUnit ?? unit;
-        const wKg = wVal !== null ? toKg(wVal, wUnit) : null;
-        const effKg = calculateEffectiveLoadKg({
-          loadType: exercise.loadType,
-          weightValue: wVal,
-          weightUnit: wUnit,
-          weightEntryMode: exercise.weightEntryMode,
-          laterality: exercise.laterality,
-          bodyweightKg,
-        });
-
-        const ws = await upsertSynced<WorkoutSet>(db.workoutSets, 'workoutSets', 'workout-sets', {
-          workoutExerciseId: we.id,
-          position: s,
-          setType: 'normal',
-          weightValue: wVal,
-          weightUnit: wUnit,
-          weightKg: wKg,
-          weightEntryMode: exercise.weightEntryMode,
-          loadType: exercise.loadType,
-          machineLevel: prev?.machineLevel ?? null,
-          bodyweightKg,
-          assistKg: prev?.assistKg ?? null,
-          addedKg: prev?.addedKg ?? null,
-          effectiveLoadKg: effKg,
-          reps: prev?.reps ?? re.repsMin ?? null,
-          durationSeconds: re.durationMinSeconds ?? prev?.durationSeconds ?? null,
-          distanceMeters: prev?.distanceMeters ?? null,
-          rir: re.rirTarget ?? null,
-          rpe: null,
-          completed: false,
-          verificationStatus: 'verified',
-          source: 'user',
-          notes: null,
-        });
-        sets.push(ws);
+      const primaryExId = slot?.exerciseId ?? re.exerciseId;
+      if (primaryExId) {
+        const primarySets = Math.max(1, slot?.sets ?? re.setsMin ?? 3);
+        const primaryRot =
+          rot &&
+          slot &&
+          (slot.kind === 'rotated' || slot.kind === 'combined') &&
+          slot.originalExerciseId
+            ? {
+                planId: rot.planId,
+                week: rot.week,
+                kind: slot.kind,
+                originalExerciseId: slot.originalExerciseId,
+                plannedSets: slot.sets ?? primarySets,
+                reason: slot.reason,
+              }
+            : undefined;
+        entries.push({ exerciseId: primaryExId, setsCount: primarySets, rotation: primaryRot });
       }
 
-      exercises.push({ ...we, sets });
+      if (slot?.kind === 'combined' && slot.combinedWith?.exerciseId) {
+        const secondSets = Math.max(1, slot.combinedWith.sets);
+        entries.push({
+          exerciseId: slot.combinedWith.exerciseId,
+          setsCount: secondSets,
+          rotation:
+            rot && slot.originalExerciseId
+              ? {
+                  planId: rot.planId,
+                  week: rot.week,
+                  kind: 'combined',
+                  originalExerciseId: slot.originalExerciseId,
+                  plannedSets: secondSets,
+                  reason: slot.reason,
+                }
+              : undefined,
+        });
+      }
+
+      for (const entry of entries) {
+        const exercise = await db.exercises.get(entry.exerciseId);
+        if (!exercise) continue;
+
+        const we = await upsertSynced<WorkoutExercise>(
+          db.workoutExercises,
+          'workoutExercises',
+          'workout-exercises',
+          {
+            workoutId: workout.id,
+            exerciseId: exercise.id,
+            routineExerciseId: re.id,
+            position: pos++,
+            supersetGroup: re.supersetGroup,
+            machineId: null,
+            notes: re.notes,
+          },
+        );
+
+        // Historial y pesos sugeridos siempre por ejercicio REAL (exercise.id), nunca heredados del original
+        const prevSets = await this.getPreviousExerciseSets(exercise.id, workout.id);
+        const sets: WorkoutSet[] = [];
+
+        for (let s = 0; s < entry.setsCount; s++) {
+          const prev = prevSets[s] ?? prevSets[prevSets.length - 1];
+          const wVal = prev?.weightValue ?? null;
+          const wUnit = prev?.weightUnit ?? unit;
+          const wKg = wVal !== null ? toKg(wVal, wUnit) : null;
+          const effKg = calculateEffectiveLoadKg({
+            loadType: exercise.loadType,
+            weightValue: wVal,
+            weightUnit: wUnit,
+            weightEntryMode: exercise.weightEntryMode,
+            laterality: exercise.laterality,
+            bodyweightKg,
+          });
+
+          const ws = await upsertSynced<WorkoutSet>(db.workoutSets, 'workoutSets', 'workout-sets', {
+            workoutExerciseId: we.id,
+            position: s,
+            setType: 'normal',
+            weightValue: wVal,
+            weightUnit: wUnit,
+            weightKg: wKg,
+            weightEntryMode: exercise.weightEntryMode,
+            loadType: exercise.loadType,
+            machineLevel: prev?.machineLevel ?? null,
+            bodyweightKg,
+            assistKg: prev?.assistKg ?? null,
+            addedKg: prev?.addedKg ?? null,
+            effectiveLoadKg: effKg,
+            reps: prev?.reps ?? re.repsMin ?? null,
+            durationSeconds: re.durationMinSeconds ?? prev?.durationSeconds ?? null,
+            distanceMeters: prev?.distanceMeters ?? null,
+            rir: re.rirTarget ?? null,
+            rpe: null,
+            completed: false,
+            verificationStatus: 'verified',
+            source: 'user',
+            notes: null,
+          });
+          sets.push(ws);
+        }
+
+        exercises.push({
+          ...we,
+          ...(entry.rotation ? { rotation: entry.rotation } : {}),
+          sets,
+        });
+      }
     }
 
     return { workout, exercises };
@@ -274,16 +379,64 @@ export const workoutRepo = {
   ): Promise<WorkoutExercise | null> {
     const existing = await db.workoutExercises.get(workoutExerciseId);
     if (!existing) return null;
-    return upsertSynced<WorkoutExercise>(
+    const { rotation: _discardRot, ...cleanExisting } = existing as WorkoutExercise;
+    const updated = await upsertSynced<WorkoutExercise>(
       db.workoutExercises,
       'workoutExercises',
       'workout-exercises',
       {
-        ...existing,
+        ...cleanExisting,
         exerciseId: newExerciseId,
         notes: note ?? existing.notes,
       },
     );
+
+    // Si aún no hay series completadas, actualizar pesos/unidad sugeridos con el historial propio del nuevo ejercicio
+    const newEx = await db.exercises.get(newExerciseId);
+    if (newEx) {
+      const existingSets = (
+        await db.workoutSets.where('workoutExerciseId').equals(workoutExerciseId).toArray()
+      )
+        .filter((s) => !s.deletedAt)
+        .sort((a, b) => a.position - b.position);
+      const anyCompleted = existingSets.some((s) => s.completed);
+      if (!anyCompleted && existingSets.length > 0) {
+        const [prefs, bodyweightKg, prevSets] = await Promise.all([
+          profileRepo.getPreferences(),
+          profileRepo.getLatestWeightKg(),
+          this.getPreviousExerciseSets(newExerciseId, existing.workoutId),
+        ]);
+        for (let i = 0; i < existingSets.length; i++) {
+          const cur = existingSets[i];
+          const prev = prevSets[i] ?? prevSets[prevSets.length - 1];
+          const wVal = prev?.weightValue ?? null;
+          const wUnit = prev?.weightUnit ?? prefs.weightUnit;
+          await upsertSynced<WorkoutSet>(db.workoutSets, 'workoutSets', 'workout-sets', {
+            ...cur,
+            weightValue: wVal,
+            weightUnit: wUnit,
+            weightKg: wVal !== null ? toKg(wVal, wUnit) : null,
+            weightEntryMode: newEx.weightEntryMode,
+            loadType: newEx.loadType,
+            machineLevel: prev?.machineLevel ?? null,
+            bodyweightKg,
+            assistKg: prev?.assistKg ?? null,
+            addedKg: prev?.addedKg ?? null,
+            effectiveLoadKg: calculateEffectiveLoadKg({
+              loadType: newEx.loadType,
+              weightValue: wVal,
+              weightUnit: wUnit,
+              weightEntryMode: newEx.weightEntryMode,
+              laterality: newEx.laterality,
+              bodyweightKg,
+            }),
+            reps: prev?.reps ?? cur.reps,
+          });
+        }
+      }
+    }
+
+    return updated;
   },
 
   async updateWorkoutExerciseNotes(workoutExerciseId: string, notes: string): Promise<void> {

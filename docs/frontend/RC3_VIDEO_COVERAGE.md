@@ -1,25 +1,56 @@
-# TRUE Gym RC3 — Cobertura Real de Videos y Demostraciones
+# TRUE Gym Post-RC3 — Cobertura Real de Videos, Conciliación (31 vs 36) y Pilotos del Avatar 3D
 
-**Fecha:** 2026-12-14  
-**Ámbito:** Frontend y APK Android (`frontend/TRUE-Gym-1.0-RC3-debug.apk`) + integración con contrato compartido `shared/RC3_CONTRACT.md` (v1.2.0).
+**Fecha:** 2026-12-15  
+**Ámbito:** Conciliación exacta por UUID entre `shared/RC3_MEDIA_COVERAGE.json` (inventario generado del servidor) y `frontend/src/data/mediaManifest.ts`, más estado de los 3 clips piloto generados del avatar 3D propio.
 
-> **Política de veracidad estricta:** Ninguna secuencia ilustrada de 3 fases (`phase_sequence`) ni silueta anatómica estática se contabiliza como video MP4/WebM real. Tampoco se simula movimiento mediante zoom/CSS ni se incluyen figuras de palitos.
+> **Política de veracidad estricta:** Ninguna secuencia ilustrada de 3 fases (`phase_sequence`) ni silueta anatómica estática se contabiliza como video continuo. Además, los clips generados en paquete (`avatar-package.json`) **NO se cuentan como cobertura publicada** hasta que el usuario los importe, revise visualmente y apruebe en `http://localhost:3000/server`.
 
 ---
 
-## 1. Resumen cuantitativo exacto
+## 0. Conciliación exacta por UUID: 31 del servidor vs 36 de la lista Android RC3
+
+Antes de calcular porcentajes, se conciliaron uno por uno los identificadores UUID de `shared/RC3_MEDIA_COVERAGE.json` frente a la lista RC3 anterior (`ROUTINE_MEDIA_COVERAGE`):
+
+| Concepto | Cantidad | Explicación exacta |
+|---|---:|---|
+| Entradas `principal` por día en el servidor (`shared/RC3_MEDIA_COVERAGE.json`) | **37** | Incluyen repeticiones entre días (p. ej. Lunes y Viernes) + `farmer-walk` (`unavailable`) |
+| Ejercicios `principal` únicos del servidor (Lunes–Sábado) | **32** | 37 filas menos 5 repeticiones en varios días |
+| **Ejercicios `principal` activos del servidor (sin Farmer Walk)** | **31** | **Base oficial de cobertura activa del servidor (`activeRoutineWithAvatarMedia: 0/31`)** |
+| **Lista Android RC3 anterior** | **36** | `31 principales activos` **+ 7 variantes/sustituciones mezcladas** **− 2 principales omitidos** = `36` |
+| **Lista Android conciliada ahora (`ROUTINE_MEDIA_COVERAGE`)** | **38** | Separada explícitamente en **`31` principales (`category: 'principal'`)** + **`7` variantes/sustituciones (`category: 'variante' | 'sustitucion'`)**; **Farmer Walk excluido** |
+
+### Diferencias exactas encontradas y corregidas
+1. **7 variantes/sustituciones** que la lista RC3 contaba dentro de los 36 y que en `shared/RC3_MEDIA_COVERAGE.json` figuran en su categoría real:
+   - `press-banca-mancuernas` (`7e8e5ef9-088b-4d80-9008-f95ebb063947`) → `sustitucion` de `press-banca-barra`
+   - `peck-deck` (`142037f8-2067-4a69-ae91-1e154373e2c3`) → `sustitucion` de `aperturas-polea`
+   - `press-militar-barra` (`bcbe1c9e-8fe4-450d-ba72-56e6f8165cf2`) → `sustitucion` de `press-hombro-mancuernas`
+   - `elevaciones-laterales-polea` (`94e1080b-ddd1-46df-935f-3f192c5125ed`) → `sustitucion` de `elevaciones-laterales-mancuernas`
+   - `posterior-maquina` (`4d3299a1-9025-45c7-a564-9b4db7a9aead`) → `sustitucion` de `pajaritos-mancuernas`
+   - `sentadilla-smith` (`82698af9-eefe-4593-ba2c-121fc8e39e58`) → `variante` de `sentadilla-barra`
+   - `remo-maquina` (`3e09266c-e217-4a53-bad3-73eda1da722b`) → `sustitucion` de `remo-polea-baja`
+2. **2 ejercicios `principal` activos del servidor** que faltaban en la lista RC3 y ya quedaron integrados con su UUID exacto:
+   - `sosten-estatico-mancuernas` (`165194f4-76d3-4aab-8c0f-e96fcfd984ec`, Jueves)
+   - `caminata` (`72ec2ec1-5202-47ce-bcce-67bc1297a8b4`, Sábado)
+3. **5 UUIDs provisionales (`30000000-...`) corregidos en `frontend/src/persistence/seedData.ts`** para coincidir exactamente con el catálogo del servidor:
+   - `press-frances-barra` → `5f0e3bd3-a9e3-4ce9-a41a-2e25d20a6f1c`
+   - `extension-triceps-overhead-polea` → `f1a72a62-8517-414a-a600-a36c54c7f7d7`
+   - `curl-muneca-barra` → `a892db05-b618-4b01-a3db-045e838efe37`
+   - `curl-inverso-barra-z` → `5e754c47-9a2a-47ef-98e0-1f2406b3f624`
+   - `curl-femoral-acostado` → `9eac98b5-5a17-47da-8c2d-e7ff2a76c94a`
+
+---
+
+## 1. Resumen cuantitativo exacto (separando publicado, generado pendiente de revisión, ilustrado y pendiente)
 
 | Métrica | Valor real | Porcentaje / Nota |
 |---|---:|---|
-| Ejercicios activos en la rutina personal (deduplicados, Lunes–Viernes) | **36** | 100 % del plan semanal activo (**Farmer Walk excluido**) |
-| Ejercicios totales en el catálogo seed local offline | **41** | Incluye variantes y movimientos complementarios |
-| **Videos reales (MP4 H.264 / WebM VP8-VP9) empaquetados en la APK** | **0** | **0,0 %** empaquetado (diseñado para descarga bajo demanda desde el PC vía `GET /api/v1/media/manifest`) |
-| **Animaciones 3D continuas originales (MP4/WebM)** | **0** | **0,0 %** (Blender y FFmpeg no están instalados en este equipo) |
-| **Secuencias ilustradas 3D de 3 fases empaquetadas (`phase_sequence` + WebP animado)** | **5 ejercicios** | **13,9 %** de los 36 ejercicios activos (Inicio · Recorrido · Final) |
-| **Ejercicios activos pendientes de video continuo (MP4/WebM)** | **36** (31 sin secuencia multifase) | Los 36 cuentan con anatomía deportiva 3D + instrucciones por fases offline |
-| **Calentamientos con secuencia animada empaquetada (`phase_sequence`)** | **2 secuencias** | Mapeadas a **13** movimientos de movilidad del catálogo (`wu-shoulder-circles`, `wu-hip-mobility` y afines); **0** videos MP4/WebM empaquetados |
-| **Estiramientos / Vuelta a la calma con video continuo** | **0** | Todos muestran anatomía 3D de relajación (azul) e indicaciones técnicas |
-| **Tamaño total de biblioteca multimedia empaquetada en APK** | **700.392 bytes (~684 KB)** | **38 archivos WebP** (`anatomy/` + `media/exercises/` + `media/warmups/` + `media/thumbnails/`) |
+| Ejercicios principales activos (conciliados con `shared/RC3_MEDIA_COVERAGE.json`, sin Farmer Walk) | **31** | + 26 variantes/sustituciones + 38 movimientos de movilidad = **101** elementos en inventario |
+| **Clips del avatar 3D publicados en el servidor del PC** | **0 / 31** | **0,0 % publicado** (no se publican sin revisión visual del usuario) |
+| **Clips continuos del avatar 3D producidos en paquete (`avatar-package.json`, pendientes de importación y revisión visual)** | **3 / 31** | **9,7 % producidos** (pilotos: `press-inclinado-mancuernas`, `curl-mancuernas`, `sentadilla-barra`: MP4 H.264 720×720 30 fps + GLB esquelético + WebP) |
+| **Secuencias ilustradas 3D de 3 fases empaquetadas (`illustration_only`)** | **5 ejercicios** + **10 movimientos de movilidad** | No cuentan como video continuo |
+| **Ejercicios principales activos aún pendientes de producir animación 3D** | **28 / 31** | Todos cuentan con anatomía deportiva 3D e instrucciones offline |
+| **Calentamientos y estiramientos con clip continuo del avatar** | **0 / 38** | 10 con secuencia ilustrada (`illustration_only`), 28 pendientes de animación 3D |
+| **Tamaño de recursos base empaquetados en APK** | **700.392 bytes (~684 KB)** | 38 archivos WebP (`anatomy/` + `media/`). Los MP4/GLB del avatar permanecen fuera de Git y se sirven desde el PC por LAN |
 
 ---
 

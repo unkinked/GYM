@@ -92,6 +92,15 @@ describe('RC3 — Escenario obligatorio offline → PC encendido → vinculació
         deviceName: 'Android RC3 Test',
       });
 
+      // 6b. Código reutilizado debe ser rechazado (401 UNAUTHORIZED)
+      await expect(
+        apiClient.pair({
+          pairingCode: parsed.payload.pairingCode,
+          deviceId: 'other-device-reuse-test',
+          deviceName: 'Dispositivo no autorizado',
+        }),
+      ).rejects.toThrow();
+
       // 7. Sincronizar bidireccionalmente
       Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
       await syncEngine.init();

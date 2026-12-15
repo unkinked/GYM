@@ -8,6 +8,8 @@ import {
   getBundledMediaStats,
   type MediaManifestEntry,
 } from '@/data/mediaManifest';
+import { apiClient } from './apiClient';
+import { decodeBase64ToArrayBuffer, isNativeAndroid, nativeSecurity } from './nativeSecurity';
 import { storageService } from './storageService';
 
 export type MediaQuality = 'sd' | 'hd';
@@ -22,7 +24,8 @@ export interface MediaPreferences {
 
 export interface DownloadedMediaItem {
   id: string;
-  targetKind: 'exercise' | 'warmup' | 'cooldown';
+  targetKind: 'exercise' | 'warmup' | 'cooldown' | 'shared';
+  assetType?: 'rendered_video' | 'animation' | 'avatar' | 'skeleton' | 'equipment' | 'texture' | 'material' | 'thumbnail';
   exerciseId?: string;
   movementSlug?: string;
   title: string;
@@ -30,7 +33,7 @@ export interface DownloadedMediaItem {
   storagePath: string;
   /** URI reproducible en WebView (Capacitor.convertFileSrc en Android o URL cacheada). */
   playableUri: string;
-  contentType: 'video_mp4' | 'video_webm' | 'phase_sequence';
+  contentType: 'video_mp4' | 'video_webm' | 'phase_sequence' | 'model_glb';
   sizeBytes: number;
   quality: MediaQuality;
   sha256: string | null;
@@ -54,18 +57,20 @@ export interface RemoteMediaPack {
 
 export interface RemoteMediaCatalogItem {
   id: string;
-  targetKind: 'exercise' | 'warmup' | 'cooldown';
+  targetKind: 'exercise' | 'warmup' | 'cooldown' | 'shared';
+  assetType?: 'rendered_video' | 'animation' | 'avatar' | 'skeleton' | 'equipment' | 'texture' | 'material' | 'thumbnail';
   exerciseId?: string | null;
   movementSlug?: string | null;
   title?: string;
-  contentType: 'video/mp4' | 'video/webm' | 'image/webp';
-  angle?: 'front_3_4' | 'rear_3_4' | 'side' | 'front';
+  contentType: 'video/mp4' | 'video/webm' | 'image/webp' | 'model/gltf-binary';
+  angle?: 'front_3_4' | 'rear_3_4' | 'side' | 'front' | 'three_quarter' | 'back' | 'top' | 'orbit';
   quality: MediaQuality;
   resolution?: string;
   durationSeconds?: number;
   sizeBytes: number;
   sha256?: string | null;
   version: number;
+  published?: boolean;
   author?: string;
   license?: string;
   attribution?: string | null;
@@ -150,6 +155,8 @@ class MediaService {
   private queueListeners = new Set<(s: DownloadQueueState) => void>();
   private pauseRequested = false;
   private cancelRequested = false;
+  /** Búferes parciales para reanudar descargas interrumpidas vía Range + If-Range (RC3 §5.3). */
+  private partialDownloads = new Map<string, { sha256: string | null; bytes: Uint8Array }>();
 
   /** Garantiza que nunca haya dos demostraciones reproduciéndose simultáneamente. */
   claimPlayback(playerId: string, onForcePause: () => void): void {
@@ -309,15 +316,31 @@ class MediaService {
     }
     const base = settings.serverUrl.replace(/\/+$/, '');
     try {
-      const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 7000);
-      const res = await fetch(`${base}/media/manifest`, {
-        headers: { Authorization: `Bearer ${tokens.accessToken}` },
-        signal: controller.signal,
-      });
-      clearTimeout(t);
+      let status = 0;
+      let rawText = '';
+      if (isNativeAndroid() && base.toLowerCase().startsWith('https://') && (await nativeSecurity.hasPinnedHttpsFor(base))) {
+        const res = await nativeSecurity.pinnedFetch({
+          url: `${base}/media/manifest`,
+          method: 'GET',
+          headers: { Authorization: `Bearer ${tokens.accessToken}` },
+          timeoutMs: 7000,
+          responseType: 'text',
+        });
+        status = res.status;
+        rawText = res.body ?? '';
+      } else {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 7000);
+        const res = await fetch(`${base}/media/manifest`, {
+          headers: { Authorization: `Bearer ${tokens.accessToken}` },
+          signal: controller.signal,
+        });
+        clearTimeout(t);
+        status = res.status;
+        rawText = await res.text();
+      }
 
-      if (res.status === 404) {
+      if (status === 404) {
         return {
           available: false,
           manifestVersion: 0,
@@ -327,26 +350,28 @@ class MediaService {
           error: 'Tu PC conectado aún no tiene publicado el endpoint /media/manifest (RC3 pendiente en servidor).',
         };
       }
-      if (!res.ok) {
+      if (status < 200 || status >= 300) {
         return {
           available: false,
           manifestVersion: 0,
           packs: [],
           items: [],
           fetchedAt,
-          error: `Error al consultar el catálogo multimedia del PC (HTTP ${res.status}).`,
+          error: `Error al consultar el catálogo multimedia del PC (HTTP ${status}).`,
         };
       }
 
-      const json = (await res.json()) as {
+      const json = (rawText ? JSON.parse(rawText) : {}) as {
         data?: { manifestVersion?: number; packs?: RemoteMediaPack[]; items?: RemoteMediaCatalogItem[] };
       };
+      // Respetar siempre la regla del contrato: solo recursos publicados
+      const publishedItems = (json.data?.items ?? []).filter((it) => it.published !== false);
       await Preferences.set({ key: LAST_MANIFEST_SYNC_KEY, value: fetchedAt });
       return {
         available: true,
         manifestVersion: json.data?.manifestVersion ?? 1,
         packs: json.data?.packs ?? [],
-        items: json.data?.items ?? [],
+        items: publishedItems,
         fetchedAt,
         error: null,
       };
@@ -363,15 +388,102 @@ class MediaService {
   }
 
   /**
-   * Descarga y verifica (SHA-256 + versión) un archivo multimedia guardándolo en almacenamiento
-   * persistente Android (`Directory.Data/truegym-media/`) o Cache API en web. Nunca usa localStorage.
+   * Consulta POST /api/v1/media/download-plan pasando los archivos locales ya descargados (have)
+   * para reutilizar dependencias por SHA-256 (keep), descargar dependencias compartidas una sola vez
+   * y preferir el vídeo prerenderizado si falta una dependencia 3D obligatoria.
+   */
+  async buildServerDownloadPlan(
+    scope: 'routine' | 'day' | 'week' | 'warmups' | 'favorites' | 'exercises' | 'missing' | 'updated' | 'all',
+    opts: {
+      routineDayId?: string | null;
+      exerciseIds?: string[];
+      includeWarmups?: boolean;
+      assetTypes?: Array<'avatar' | 'skeleton' | 'equipment' | 'animation' | 'rendered_video' | 'thumbnail'>;
+    } = {},
+  ): Promise<{
+    itemsToDownload: RemoteMediaCatalogItem[];
+    keptCount: number;
+    downloadBytes: number;
+    lanPreferred: boolean;
+    unavailableDependenciesCount: number;
+  }> {
+    const [prefs, existing] = await Promise.all([
+      this.getPreferences(),
+      this.listDownloadedItems(),
+    ]);
+    // Sin visor 3D GLB en el APK actual, pedir solo vídeos prerenderizados y miniaturas
+    // (evita descargar el avatar Draco de ~10 MB que aún no se reproduce en el teléfono).
+    const requestedAssetTypes = opts.assetTypes ?? ['rendered_video', 'thumbnail'];
+    const plan = await apiClient.createMediaDownloadPlan({
+      scope,
+      routineDayId: opts.routineDayId ?? null,
+      exerciseIds: opts.exerciseIds,
+      quality: prefs.preferredQuality,
+      assetTypes: requestedAssetTypes,
+      include: { warmups: opts.includeWarmups ?? true },
+      have: existing.map((d) => ({ id: d.id, sha256: d.sha256, version: d.version })),
+    });
+
+    const blockedIds = new Set((plan.unavailableDependencies ?? []).map((u) => u.assetId));
+    const itemsToDownload: RemoteMediaCatalogItem[] = [];
+    for (const item of plan.items) {
+      if (item.action === 'keep') continue;
+      // Si falta una dependencia 3D obligatoria, omitir la animación 3D y mantener el vídeo prerenderizado
+      if (blockedIds.has(item.id) && item.assetType === 'animation') continue;
+      const inferredMime: RemoteMediaCatalogItem['contentType'] =
+        item.contentType === 'video/mp4' || item.format === 'mp4'
+          ? 'video/mp4'
+          : item.contentType === 'video/webm' || item.format === 'webm'
+            ? 'video/webm'
+            : item.contentType === 'model/gltf-binary' || item.format === 'glb'
+              ? 'model/gltf-binary'
+              : 'image/webp';
+      itemsToDownload.push({
+        id: item.id,
+        targetKind: item.exerciseId
+          ? 'exercise'
+          : item.movementSlug
+            ? 'warmup'
+            : 'shared',
+        assetType: item.assetType as RemoteMediaCatalogItem['assetType'],
+        exerciseId: item.exerciseId,
+        movementSlug: item.movementSlug,
+        title: item.title,
+        contentType: inferredMime,
+        quality: prefs.preferredQuality,
+        sizeBytes: item.sizeBytes ?? 0,
+        sha256: item.sha256,
+        version: item.version,
+        url: item.url,
+        thumbnailUrl: item.thumbnailUrl,
+      });
+    }
+
+    return {
+      itemsToDownload,
+      keptCount: plan.counts.keep,
+      downloadBytes: plan.downloadBytes,
+      lanPreferred: plan.lanPreferred,
+      unavailableDependenciesCount: plan.unavailableDependencies?.length ?? 0,
+    };
+  }
+
+  /**
+   * Descarga y verifica (SHA-256 + versión) un archivo multimedia con reanudación Range + If-Range
+   * y almacenamiento persistente Android (`Directory.Data/truegym-media/`) o Cache API en web.
    */
   async downloadRemoteItem(
     remote: RemoteMediaCatalogItem,
-    opts: { explicitMobileConsent?: boolean } = {},
-  ): Promise<{ ok: boolean; reason?: string; item?: DownloadedMediaItem }> {
+    opts: { explicitMobileConsent?: boolean; allowRetryOnHashMismatch?: boolean } = {},
+  ): Promise<{ ok: boolean; reason?: string; item?: DownloadedMediaItem; resumed?: boolean }> {
     const existing = await this.listDownloadedItems();
-    const already = existing.find((x) => x.id === remote.id && x.version === remote.version);
+    // Reutilizar por SHA-256 (prioritario) o por id+versión
+    const already = existing.find(
+      (x) =>
+        x.id === remote.id &&
+        ((remote.sha256 && x.sha256 && x.sha256.toLowerCase() === remote.sha256.toLowerCase()) ||
+          x.version === remote.version),
+    );
     if (already) return { ok: true, reason: 'already_cached', item: already };
 
     const gate = await this.canDownloadNow(opts.explicitMobileConsent);
@@ -389,21 +501,85 @@ class MediaService {
     try {
       const headers: Record<string, string> = {};
       if (tokens?.accessToken) headers.Authorization = `Bearer ${tokens.accessToken}`;
-      const res = await fetch(fullUrl, { headers });
-      if (!res.ok) return { ok: false, reason: `HTTP ${res.status} al descargar recurso.` };
 
-      const buffer = await res.arrayBuffer();
+      // Reanudación Range + If-Range si existe una descarga parcial previa
+      const partial = this.partialDownloads.get(remote.id);
+      let resumed = false;
+      if (partial && partial.bytes.byteLength > 0) {
+        headers.Range = `bytes=${partial.bytes.byteLength}-`;
+        if (partial.sha256) headers['If-Range'] = `"${partial.sha256}"`;
+      }
+
+      let status = 0;
+      let chunkBytes: Uint8Array;
+      if (
+        isNativeAndroid() &&
+        fullUrl.toLowerCase().startsWith('https://') &&
+        (await nativeSecurity.hasPinnedHttpsFor(fullUrl))
+      ) {
+        const res = await nativeSecurity.pinnedFetch({
+          url: fullUrl,
+          method: 'GET',
+          headers,
+          timeoutMs: 30000,
+          responseType: 'base64',
+        });
+        status = res.status;
+        chunkBytes = new Uint8Array(decodeBase64ToArrayBuffer(res.bodyBase64 ?? ''));
+      } else {
+        const res = await fetch(fullUrl, { headers });
+        status = res.status;
+        chunkBytes = new Uint8Array(await res.arrayBuffer());
+      }
+
+      if (status !== 200 && status !== 206) {
+        return { ok: false, reason: `HTTP ${status} al descargar recurso.` };
+      }
+
+      let finalBytes: Uint8Array;
+      if (status === 206 && partial && partial.bytes.byteLength > 0) {
+        resumed = true;
+        finalBytes = new Uint8Array(partial.bytes.byteLength + chunkBytes.byteLength);
+        finalBytes.set(partial.bytes, 0);
+        finalBytes.set(chunkBytes, partial.bytes.byteLength);
+      } else {
+        finalBytes = chunkBytes;
+      }
+
+      // Si el servidor devolvió una respuesta incompleta menor al tamaño esperado, guardar parcial para reanudar
+      if (remote.sizeBytes > 0 && finalBytes.byteLength < remote.sizeBytes) {
+        this.partialDownloads.set(remote.id, {
+          sha256: remote.sha256 ?? null,
+          bytes: finalBytes,
+        });
+        return { ok: false, reason: 'Descarga interrumpida; lista para reanudar con Range.' };
+      }
+
+      const copied = new Uint8Array(finalBytes.byteLength);
+      copied.set(finalBytes);
+      const buffer: ArrayBuffer = copied.buffer;
       const computedSha = await computeSha256Hex(buffer);
       if (remote.sha256 && computedSha && computedSha.toLowerCase() !== remote.sha256.toLowerCase()) {
+        this.partialDownloads.delete(remote.id);
+        // Contrato RC3 §5.3: si SHA-256 falla, descartar y reintentar una vez
+        if (opts.allowRetryOnHashMismatch !== false) {
+          return this.downloadRemoteItem(remote, {
+            ...opts,
+            allowRetryOnHashMismatch: false,
+          });
+        }
         return { ok: false, reason: 'Integridad SHA-256 inválida: archivo descartado.' };
       }
+      this.partialDownloads.delete(remote.id);
 
       const ext =
         remote.contentType === 'video/mp4'
           ? 'mp4'
           : remote.contentType === 'video/webm'
             ? 'webm'
-            : 'webp';
+            : remote.contentType === 'model/gltf-binary'
+              ? 'glb'
+              : 'webp';
       const safeName = remote.id.replace(/[^a-zA-Z0-9_-]/g, '_');
       const storagePath = `${NATIVE_MEDIA_DIR}/${safeName}-v${remote.version}.${ext}`;
       let playableUri = fullUrl;
@@ -435,11 +611,14 @@ class MediaService {
           ? 'video_mp4'
           : remote.contentType === 'video/webm'
             ? 'video_webm'
-            : 'phase_sequence';
+            : remote.contentType === 'model/gltf-binary'
+              ? 'model_glb'
+              : 'phase_sequence';
 
       const saved: DownloadedMediaItem = {
         id: remote.id,
         targetKind: remote.targetKind,
+        assetType: remote.assetType,
         exerciseId: remote.exerciseId ?? undefined,
         movementSlug: remote.movementSlug ?? undefined,
         title: remote.title ?? remote.id,
@@ -461,25 +640,23 @@ class MediaService {
       await Preferences.set({ key: CACHE_INDEX_KEY, value: JSON.stringify(next) });
       await this.listDownloadedItems();
 
-      // RC3 v1.2.0 §5.2: confirmar descarga verificada al PC (no bloquea el guardado offline)
+      // RC3 v1.2.0 §5.2: confirmar descarga verificada al PC (vía apiClient con HTTPS fijado)
       if (saved.sha256 && tokens?.accessToken) {
         try {
-          await fetch(`${settings.serverUrl.replace(/\/+$/, '')}/media/downloads`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${tokens.accessToken}`,
-            },
-            body: JSON.stringify({ items: [{ id: saved.id, sha256: saved.sha256 }] }),
-          });
+          await apiClient.confirmMediaDownloads([{ id: saved.id, sha256: saved.sha256 }]);
         } catch {
           // Confirmación best-effort; el archivo local ya quedó verificado con SHA-256
         }
       }
-      return { ok: true, item: saved };
+      return { ok: true, item: saved, resumed };
     } catch {
       return { ok: false, reason: 'Error de red o almacenamiento al descargar el video.' };
     }
+  }
+
+  /** Permite sembrar un búfer parcial en pruebas automatizadas de interrupción y reanudación Range. */
+  seedPartialDownloadForResume(id: string, bytes: Uint8Array, sha256: string | null): void {
+    this.partialDownloads.set(id, { bytes, sha256 });
   }
 
   /**
@@ -623,7 +800,8 @@ class MediaService {
   resolveExerciseMedia(exerciseId?: string | null): MediaManifestEntry | null {
     if (exerciseId) {
       const dl = this.downloadedCache.get(`ex:${exerciseId}`);
-      if (dl) {
+      // Priorizar vídeo prerenderizado (MP4/WebM) descargado localmente; si es GLB sin visor dedicado, caer a secuencia/anatomía
+      if (dl && dl.contentType !== 'model_glb') {
         return {
           id: dl.id,
           targetKind: 'exercise',
@@ -654,10 +832,10 @@ class MediaService {
   resolveWarmupMedia(movementSlug?: string | null): MediaManifestEntry | null {
     if (movementSlug) {
       const dl = this.downloadedCache.get(`mv:${movementSlug}`);
-      if (dl) {
+      if (dl && dl.contentType !== 'model_glb') {
         return {
           id: dl.id,
-          targetKind: dl.targetKind,
+          targetKind: dl.targetKind === 'cooldown' ? 'cooldown' : 'warmup',
           movementSlugs: [movementSlug],
           title: dl.title,
           contentType: dl.contentType,

@@ -235,7 +235,7 @@ export const SettingsSyncScreen: React.FC = () => {
 
     setBusy(true);
     try {
-      const info = await apiClient.probeServerInfo(check.normalizedUrl);
+      const info = await apiClient.probeServerInfo(check.normalizedUrl, expectedCaSha256);
       if (expectedServerId && info.serverId && info.serverId !== expectedServerId) {
         showToast(
           'Servidor no verificado: el identificador del servidor no coincide con el código QR.',
@@ -298,6 +298,15 @@ export const SettingsSyncScreen: React.FC = () => {
     setBusy(true);
     try {
       await updateSettings({ serverUrl: pendingConfirm.serverUrl });
+      await storageService.setPinnedServer({
+        serverId: pendingConfirm.serverId,
+        serverName: pendingConfirm.serverName,
+        serverUrl: pendingConfirm.serverUrl,
+        remoteUrl: null,
+        caSha256: pendingConfirm.caSha256,
+        certSha256: null,
+        pinnedAt: new Date().toISOString(),
+      });
       await apiClient.pair({
         pairingCode: pendingConfirm.pairingCode,
         deviceId,

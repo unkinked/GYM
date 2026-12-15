@@ -5,7 +5,7 @@ import { ExerciseMediaPlayer } from '@/components/exercise-media/ExerciseMediaPl
 import { DownloadsStorageScreen } from '@/screens/DownloadsStorageScreen';
 import { SettingsSyncScreen } from '@/screens/SettingsSyncScreen';
 import { SEED_IDS } from '@/persistence/seedData';
-import { ROUTINE_MEDIA_COVERAGE } from '@/data/mediaManifest';
+import { ACTIVE_PRINCIPAL_COVERAGE, ROUTINE_MEDIA_COVERAGE } from '@/data/mediaManifest';
 import { parseQrPairingPayload, validateServerUrl } from '@/services/qrPairing';
 import { computeSha256Hex } from '@/services/mediaService';
 
@@ -53,19 +53,24 @@ describe('RC3 — Reproductor 0.25x, QR seguro, Descargas y Cobertura', () => {
     });
     expect(blockedCreds.ok).toBe(false);
 
+    const blockedHttpAndroid = validateServerUrl('http://192.168.1.25:3000/api/v1', {
+      isNativeAndroid: true,
+    });
+    expect(blockedHttpAndroid.ok).toBe(false);
+
     const validLan = parseQrPairingPayload(
-      JSON.stringify({ url: 'http://192.168.1.25:3000', pairingCode: 'k7q2-m9xa', serverName: 'PC' }),
+      JSON.stringify({ url: 'https://192.168.1.25:3443', pairingCode: 'k7q2-m9xa', serverName: 'PC' }),
       { isNativeAndroid: true },
     );
     expect(validLan.ok).toBe(true);
     if (validLan.ok) {
-      expect(validLan.payload.serverUrl).toBe('http://192.168.1.25:3000/api/v1');
+      expect(validLan.payload.serverUrl).toBe('https://192.168.1.25:3443/api/v1');
       expect(validLan.payload.pairingCode).toBe('K7Q2-M9XA');
       expect(validLan.payload.connectionKind).toBe('lan');
     }
 
     const validDeepLink = parseQrPairingPayload(
-      'truegym://pair?url=http%3A%2F%2F192.168.1.25%3A3000&code=ABCD-1234&name=MiPC',
+      'truegym://pair?url=https%3A%2F%2F192.168.1.25%3A3443&code=ABCD-1234&name=MiPC',
       { isNativeAndroid: true },
     );
     expect(validDeepLink.ok).toBe(true);
@@ -77,8 +82,8 @@ describe('RC3 — Reproductor 0.25x, QR seguro, Descargas y Cobertura', () => {
         t: 'truegym-pair',
         v: 1,
         serverId: '6f1c0000-0000-4000-8000-000000000001',
-        name: 'TRUE Gym (DESKTOP-AKOIMDA)',
-        urls: { lan: 'https://172.16.95.4:3443/api/v1', local: null, remote: null },
+        name: 'TRUE Gym (MI-PC)',
+        urls: { lan: 'https://192.168.1.50:3443/api/v1', local: null, remote: null },
         code: 'K7QF-2M9X',
         exp: futureExp,
         tls: { caSha256: 'AB:CD:EF', certSha256: '12:34:56' },
@@ -88,7 +93,7 @@ describe('RC3 — Reproductor 0.25x, QR seguro, Descargas y Cobertura', () => {
     expect(validV12.ok).toBe(true);
     if (validV12.ok) {
       expect(validV12.payload.serverId).toBe('6f1c0000-0000-4000-8000-000000000001');
-      expect(validV12.payload.serverUrl).toBe('https://172.16.95.4:3443/api/v1');
+      expect(validV12.payload.serverUrl).toBe('https://192.168.1.50:3443/api/v1');
       expect(validV12.payload.caSha256).toBe('AB:CD:EF');
       expect(validV12.payload.connectionKind).toBe('lan');
     }
@@ -97,7 +102,7 @@ describe('RC3 — Reproductor 0.25x, QR seguro, Descargas y Cobertura', () => {
       JSON.stringify({
         t: 'truegym-pair',
         v: 2,
-        urls: { lan: 'https://172.16.95.4:3443/api/v1' },
+        urls: { lan: 'https://192.168.1.50:3443/api/v1' },
         code: 'K7QF-2M9X',
       }),
       { isNativeAndroid: true },
@@ -108,7 +113,7 @@ describe('RC3 — Reproductor 0.25x, QR seguro, Descargas y Cobertura', () => {
       JSON.stringify({
         t: 'truegym-pair',
         v: 1,
-        urls: { lan: 'https://172.16.95.4:3443/api/v1' },
+        urls: { lan: 'https://192.168.1.50:3443/api/v1' },
         code: 'K7QF-2M9X',
         exp: '2020-01-01T00:00:00.000Z',
       }),
@@ -146,8 +151,9 @@ describe('RC3 — Reproductor 0.25x, QR seguro, Descargas y Cobertura', () => {
     expect(onMin).toHaveBeenCalledTimes(1);
   });
 
-  it('mantiene Farmer Walk excluido de la cobertura activa de rutina y calcula SHA-256 real', async () => {
-    expect(ROUTINE_MEDIA_COVERAGE.length).toBe(36);
+  it('concilia los 31 ejercicios principales activos del servidor + 7 variantes (Farmer Walk excluido) y calcula SHA-256 real', async () => {
+    expect(ACTIVE_PRINCIPAL_COVERAGE.length).toBe(31);
+    expect(ROUTINE_MEDIA_COVERAGE.length).toBe(38);
     expect(ROUTINE_MEDIA_COVERAGE.some((r) => r.slug.includes('farmer'))).toBe(false);
 
     const buf = new TextEncoder().encode('true-gym-sha256-test').buffer;

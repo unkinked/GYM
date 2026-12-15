@@ -55,59 +55,69 @@ export interface RoutineMediaCoverageItem {
   name: string;
   days: string[];
   muscleGroup: string;
+  /** Conciliado con shared/RC3_MEDIA_COVERAGE.json: 31 principales activos + 7 variantes/sustituciones. */
+  category: 'principal' | 'variante' | 'sustitucion';
   excluded?: boolean;
 }
 
 const X = SEED_IDS.exercises;
 
 /**
- * Cobertura exacta y deduplicada de ejercicios de la rutina semanal personal del usuario
- * (Lunes a Viernes; Farmer Walk se mantiene explícitamente excluido de la programación activa).
+ * Cobertura exacta y deduplicada conciliada por UUID con shared/RC3_MEDIA_COVERAGE.json:
+ * - 31 ejercicios principales activos (Lunes–Sábado, Farmer Walk excluido).
+ * - 7 variantes/sustituciones prioritarias de la rutina semanal.
  */
 export const ROUTINE_MEDIA_COVERAGE: RoutineMediaCoverageItem[] = [
   // Lunes & Viernes — Pecho
-  { exerciseId: X.pressInclinadoBarra, slug: 'press-inclinado-barra', name: 'Press inclinado con barra', days: ['Lunes'], muscleGroup: 'Pecho' },
-  { exerciseId: X.pressInclinadoMancuernas, slug: 'press-inclinado-mancuernas', name: 'Press inclinado con mancuernas', days: ['Lunes', 'Viernes'], muscleGroup: 'Pecho' },
-  { exerciseId: X.pressPlanoBarra, slug: 'press-plano-barra', name: 'Press plano con barra', days: ['Lunes'], muscleGroup: 'Pecho' },
-  { exerciseId: X.pressPlanoMancuernas, slug: 'press-plano-mancuernas', name: 'Press plano con mancuernas', days: ['Lunes'], muscleGroup: 'Pecho' },
-  { exerciseId: X.aperturasPolea, slug: 'aperturas-polea', name: 'Aperturas en polea', days: ['Lunes', 'Viernes'], muscleGroup: 'Pecho' },
-  { exerciseId: X.pecDeck, slug: 'peck-deck', name: 'Mariposa (Pec Deck)', days: ['Viernes'], muscleGroup: 'Pecho' },
+  { exerciseId: X.pressInclinadoBarra, slug: 'press-inclinado-barra', name: 'Press inclinado con barra', days: ['Lunes'], muscleGroup: 'Pecho', category: 'principal' },
+  { exerciseId: X.pressInclinadoMancuernas, slug: 'press-inclinado-mancuernas', name: 'Press inclinado con mancuernas', days: ['Viernes'], muscleGroup: 'Pecho', category: 'principal' },
+  { exerciseId: X.pressPlanoBarra, slug: 'press-banca-barra', name: 'Press de banca con barra', days: ['Lunes'], muscleGroup: 'Pecho', category: 'principal' },
+  { exerciseId: X.pressPlanoMancuernas, slug: 'press-banca-mancuernas', name: 'Press de banca con mancuernas', days: ['Lunes'], muscleGroup: 'Pecho', category: 'sustitucion' },
+  { exerciseId: X.aperturasPolea, slug: 'aperturas-polea', name: 'Aperturas en polea', days: ['Lunes', 'Viernes'], muscleGroup: 'Pecho', category: 'principal' },
+  { exerciseId: X.pecDeck, slug: 'peck-deck', name: 'Mariposa (Pec Deck)', days: ['Viernes'], muscleGroup: 'Pecho', category: 'sustitucion' },
   // Lunes & Viernes — Hombro
-  { exerciseId: X.pressMilitarBarra, slug: 'press-militar-barra', name: 'Press militar con barra', days: ['Lunes'], muscleGroup: 'Hombro' },
-  { exerciseId: X.pressMilitarMancuernas, slug: 'press-hombro-mancuernas', name: 'Press de hombro con mancuernas', days: ['Lunes'], muscleGroup: 'Hombro' },
-  { exerciseId: X.elevacionesLaterales, slug: 'elevaciones-laterales-mancuernas', name: 'Elevaciones laterales', days: ['Lunes', 'Viernes'], muscleGroup: 'Hombro' },
-  { exerciseId: X.elevacionesLateralesPolea, slug: 'elevaciones-laterales-polea', name: 'Elevación lateral en polea', days: ['Lunes', 'Viernes'], muscleGroup: 'Hombro' },
-  { exerciseId: X.pajaritosPosteriores, slug: 'pajaritos-mancuernas', name: 'Pajaritos / Elevaciones posteriores', days: ['Lunes', 'Viernes'], muscleGroup: 'Hombro' },
-  { exerciseId: X.posteriorMaquina, slug: 'posterior-maquina', name: 'Posterior en máquina', days: ['Viernes'], muscleGroup: 'Hombro' },
+  { exerciseId: X.pressMilitarBarra, slug: 'press-militar-barra', name: 'Press militar con barra', days: ['Lunes'], muscleGroup: 'Hombro', category: 'sustitucion' },
+  { exerciseId: X.pressMilitarMancuernas, slug: 'press-hombro-mancuernas', name: 'Press de hombro con mancuernas', days: ['Lunes'], muscleGroup: 'Hombro', category: 'principal' },
+  { exerciseId: X.elevacionesLaterales, slug: 'elevaciones-laterales-mancuernas', name: 'Elevaciones laterales con mancuernas', days: ['Lunes', 'Viernes'], muscleGroup: 'Hombro', category: 'principal' },
+  { exerciseId: X.elevacionesLateralesPolea, slug: 'elevaciones-laterales-polea', name: 'Elevación lateral en polea', days: ['Lunes', 'Viernes'], muscleGroup: 'Hombro', category: 'sustitucion' },
+  { exerciseId: X.pajaritosPosteriores, slug: 'pajaritos-mancuernas', name: 'Pajaritos con mancuernas', days: ['Lunes', 'Viernes'], muscleGroup: 'Hombro', category: 'principal' },
+  { exerciseId: X.posteriorMaquina, slug: 'posterior-maquina', name: 'Vuelos posteriores en máquina', days: ['Viernes'], muscleGroup: 'Hombro', category: 'sustitucion' },
   // Martes & Viernes — Tríceps
-  { exerciseId: X.pressFrances, slug: 'press-frances-barra', name: 'Press francés', days: ['Martes'], muscleGroup: 'Tríceps' },
-  { exerciseId: X.pushDownPolea, slug: 'pushdown-polea', name: 'Push down en polea', days: ['Martes', 'Viernes'], muscleGroup: 'Tríceps' },
-  { exerciseId: X.fondosTriceps, slug: 'fondos-triceps', name: 'Fondos para tríceps', days: ['Martes'], muscleGroup: 'Tríceps' },
-  { exerciseId: X.extensionTricepsCabeza, slug: 'extension-triceps-overhead-polea', name: 'Extensión de tríceps sobre la cabeza', days: ['Viernes'], muscleGroup: 'Tríceps' },
-  // Martes — Bíceps y Antebrazo
-  { exerciseId: X.curlPolea, slug: 'curl-polea', name: 'Curl de bíceps en polea', days: ['Martes'], muscleGroup: 'Bíceps' },
-  { exerciseId: X.curlMancuernas, slug: 'curl-mancuernas', name: 'Curl con mancuernas', days: ['Martes'], muscleGroup: 'Bíceps' },
-  { exerciseId: X.curlMartillo, slug: 'curl-martillo-mancuernas', name: 'Curl martillo', days: ['Martes'], muscleGroup: 'Bíceps' },
-  { exerciseId: X.curlMuneca, slug: 'curl-muneca-barra', name: 'Curl de muñeca', days: ['Martes'], muscleGroup: 'Antebrazo' },
-  { exerciseId: X.curlInverso, slug: 'curl-inverso-barra-z', name: 'Curl inverso', days: ['Martes', 'Jueves'], muscleGroup: 'Antebrazo' },
+  { exerciseId: X.pressFrances, slug: 'press-frances-barra', name: 'Press francés con barra', days: ['Martes'], muscleGroup: 'Tríceps', category: 'principal' },
+  { exerciseId: X.pushDownPolea, slug: 'pushdown-polea', name: 'Push down en polea', days: ['Martes', 'Viernes'], muscleGroup: 'Tríceps', category: 'principal' },
+  { exerciseId: X.fondosTriceps, slug: 'fondos-triceps', name: 'Fondos para tríceps', days: ['Martes'], muscleGroup: 'Tríceps', category: 'principal' },
+  { exerciseId: X.extensionTricepsCabeza, slug: 'extension-triceps-overhead-polea', name: 'Extensión de tríceps sobre la cabeza en polea', days: ['Viernes'], muscleGroup: 'Tríceps', category: 'principal' },
+  // Martes & Jueves — Bíceps y Antebrazo
+  { exerciseId: X.curlPolea, slug: 'curl-polea', name: 'Curl de bíceps en polea', days: ['Martes'], muscleGroup: 'Bíceps', category: 'principal' },
+  { exerciseId: X.curlMancuernas, slug: 'curl-mancuernas', name: 'Curl con mancuernas', days: ['Martes'], muscleGroup: 'Bíceps', category: 'principal' },
+  { exerciseId: X.curlMartillo, slug: 'curl-martillo-mancuernas', name: 'Curl martillo con mancuernas', days: ['Martes'], muscleGroup: 'Bíceps', category: 'principal' },
+  { exerciseId: X.curlMuneca, slug: 'curl-muneca-barra', name: 'Curl de muñeca con barra', days: ['Martes'], muscleGroup: 'Antebrazo', category: 'principal' },
+  { exerciseId: X.curlInverso, slug: 'curl-inverso-barra-z', name: 'Curl inverso con barra Z', days: ['Martes', 'Jueves'], muscleGroup: 'Antebrazo', category: 'principal' },
+  { exerciseId: X.sostenEstaticoMancuernas, slug: 'sosten-estatico-mancuernas', name: 'Sostén estático con mancuernas (agarre)', days: ['Jueves'], muscleGroup: 'Antebrazo', category: 'principal' },
   // Miércoles — Pierna completa
-  { exerciseId: X.sentadillaLibre, slug: 'sentadilla-barra', name: 'Sentadilla libre', days: ['Miércoles'], muscleGroup: 'Pierna' },
-  { exerciseId: X.sentadillaSmith, slug: 'sentadilla-smith', name: 'Sentadilla Smith', days: ['Miércoles'], muscleGroup: 'Pierna' },
-  { exerciseId: X.hipThrust, slug: 'hip-thrust', name: 'Hip thrust', days: ['Miércoles'], muscleGroup: 'Pierna' },
-  { exerciseId: X.pesoMuertoRumano, slug: 'peso-muerto-rumano', name: 'Peso muerto rumano', days: ['Miércoles'], muscleGroup: 'Pierna' },
-  { exerciseId: X.prensaPierna, slug: 'prensa-pierna', name: 'Prensa de pierna', days: ['Miércoles'], muscleGroup: 'Pierna' },
-  { exerciseId: X.extensionCuadriceps, slug: 'extension-cuadriceps', name: 'Extensión de cuádriceps', days: ['Miércoles'], muscleGroup: 'Pierna' },
-  { exerciseId: X.curlFemoral, slug: 'curl-femoral-acostado', name: 'Curl femoral', days: ['Miércoles'], muscleGroup: 'Pierna' },
-  { exerciseId: X.abduccionCadera, slug: 'abduccion-maquina', name: 'Abducción de cadera', days: ['Miércoles'], muscleGroup: 'Pierna' },
-  { exerciseId: X.aduccionCadera, slug: 'aduccion-maquina', name: 'Aducción de cadera', days: ['Miércoles'], muscleGroup: 'Pierna' },
-  { exerciseId: X.elevacionPantorrilla, slug: 'elevacion-pantorrilla', name: 'Elevación de pantorrilla', days: ['Miércoles'], muscleGroup: 'Pierna' },
+  { exerciseId: X.sentadillaLibre, slug: 'sentadilla-barra', name: 'Sentadilla libre con barra', days: ['Miércoles'], muscleGroup: 'Pierna', category: 'principal' },
+  { exerciseId: X.sentadillaSmith, slug: 'sentadilla-smith', name: 'Sentadilla en máquina Smith', days: ['Miércoles'], muscleGroup: 'Pierna', category: 'variante' },
+  { exerciseId: X.hipThrust, slug: 'hip-thrust', name: 'Hip thrust', days: ['Miércoles'], muscleGroup: 'Pierna', category: 'principal' },
+  { exerciseId: X.pesoMuertoRumano, slug: 'peso-muerto-rumano', name: 'Peso muerto rumano', days: ['Miércoles'], muscleGroup: 'Pierna', category: 'principal' },
+  { exerciseId: X.prensaPierna, slug: 'prensa-pierna', name: 'Prensa de pierna', days: ['Miércoles'], muscleGroup: 'Pierna', category: 'principal' },
+  { exerciseId: X.extensionCuadriceps, slug: 'extension-cuadriceps', name: 'Extensión de cuádriceps', days: ['Miércoles'], muscleGroup: 'Pierna', category: 'principal' },
+  { exerciseId: X.curlFemoral, slug: 'curl-femoral-acostado', name: 'Curl femoral acostado', days: ['Miércoles'], muscleGroup: 'Pierna', category: 'principal' },
+  { exerciseId: X.abduccionCadera, slug: 'abduccion-maquina', name: 'Abducción de cadera en máquina', days: ['Miércoles'], muscleGroup: 'Pierna', category: 'principal' },
+  { exerciseId: X.aduccionCadera, slug: 'aduccion-maquina', name: 'Aducción de cadera en máquina', days: ['Miércoles'], muscleGroup: 'Pierna', category: 'principal' },
+  { exerciseId: X.elevacionPantorrilla, slug: 'elevacion-pantorrilla', name: 'Elevación de pantorrilla', days: ['Miércoles'], muscleGroup: 'Pierna', category: 'principal' },
   // Jueves — Espalda
-  { exerciseId: X.jalonPecho, slug: 'jalon-pecho-polea', name: 'Jalón al pecho en polea', days: ['Jueves'], muscleGroup: 'Espalda' },
-  { exerciseId: X.remoPoleaBaja, slug: 'remo-polea-baja', name: 'Remo en polea baja (agarre cerrado)', days: ['Jueves'], muscleGroup: 'Espalda' },
-  { exerciseId: X.remoBarra, slug: 'remo-barra', name: 'Remo con barra', days: ['Jueves'], muscleGroup: 'Espalda' },
-  { exerciseId: X.remoMaquina, slug: 'remo-maquina', name: 'Remo en máquina', days: ['Jueves'], muscleGroup: 'Espalda' },
-  { exerciseId: X.facePull, slug: 'face-pull', name: 'Face pull', days: ['Jueves'], muscleGroup: 'Espalda' },
+  { exerciseId: X.jalonPecho, slug: 'jalon-pecho-polea', name: 'Jalón al pecho en polea', days: ['Jueves'], muscleGroup: 'Espalda', category: 'principal' },
+  { exerciseId: X.remoPoleaBaja, slug: 'remo-polea-baja', name: 'Remo sentado en polea baja (agarre cerrado)', days: ['Jueves'], muscleGroup: 'Espalda', category: 'principal' },
+  { exerciseId: X.remoBarra, slug: 'remo-barra', name: 'Remo con barra', days: ['Jueves'], muscleGroup: 'Espalda', category: 'principal' },
+  { exerciseId: X.remoMaquina, slug: 'remo-maquina', name: 'Remo en máquina', days: ['Jueves'], muscleGroup: 'Espalda', category: 'sustitucion' },
+  { exerciseId: X.facePull, slug: 'face-pull', name: 'Face pull', days: ['Jueves'], muscleGroup: 'Espalda', category: 'principal' },
+  // Sábado — Cardio opcional
+  { exerciseId: X.caminataInclinada, slug: 'caminata', name: 'Caminata suave', days: ['Sábado'], muscleGroup: 'Cardio', category: 'principal' },
 ];
+
+export const ACTIVE_PRINCIPAL_COVERAGE = ROUTINE_MEDIA_COVERAGE.filter(
+  (item) => item.category === 'principal',
+);
 
 /**
  * Manifiesto real y verificable de recursos multimedia empaquetados offline en la APK.

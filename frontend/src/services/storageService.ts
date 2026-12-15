@@ -2,10 +2,22 @@ import { Preferences as CapPreferences } from '@capacitor/preferences';
 import type { AuthTokens } from '@/types/api';
 import type { AppSettingsLocal, RestTimerState } from '@/types/app';
 import { generateUUID } from '@/utils/uuid';
+import { isNativeAndroid, nativeSecurity } from './nativeSecurity';
+
+export interface PinnedServerRecord {
+  serverId: string | null;
+  serverName: string | null;
+  serverUrl: string;
+  remoteUrl: string | null;
+  caSha256: string | null;
+  certSha256: string | null;
+  pinnedAt: string;
+}
 
 const KEYS = {
   DEVICE_ID: 'tg_device_id',
   AUTH_TOKENS: 'tg_auth_tokens',
+  PINNED_SERVER: 'tg_pinned_server',
   SYNC_CURSOR: 'tg_sync_cursor',
   LAST_SYNC_AT: 'tg_last_sync_at',
   APP_SETTINGS: 'tg_app_settings',
@@ -57,9 +69,9 @@ async function removeRaw(key: string): Promise<void> {
 }
 
 /**
- * En Android, @capacitor/preferences utiliza SharedPreferences privado de la app
- * (MODE_PRIVATE). Para credenciales (tokens JWT/refresh) además aplicamos
- * aislamiento por clave dedicada y jamás almacenamos contraseñas en texto plano.
+ * En Android nativo, los tokens JWT/refresh se cifran con AES-256-GCM respaldado
+ * por Android Keystore (TrueGymSecurityPlugin). En navegador web (pruebas/dev) se
+ * usa el almacenamiento local del perfil. Jamás se guardan contraseñas en texto plano.
  */
 export const storageService = {
   async getDeviceId(): Promise<string> {
@@ -72,7 +84,24 @@ export const storageService = {
   },
 
   async getAuthTokens(): Promise<AuthTokens | null> {
-    const raw = await getRaw(KEYS.AUTH_TOKENS);
+    let raw: string | null = null;
+    if (isNativeAndroid()) {
+      const ksVal = await nativeSecurity.getSecret(KEYS.AUTH_TOKENS);
+      if (ksVal !== undefined) {
+        raw = ksVal;
+      }
+      // Migración silenciosa si existía un token previo fuera de Keystore
+      if (!raw) {
+        const legacy = await getRaw(KEYS.AUTH_TOKENS);
+        if (legacy) {
+          await nativeSecurity.setSecret(KEYS.AUTH_TOKENS, legacy);
+          await removeRaw(KEYS.AUTH_TOKENS);
+          raw = legacy;
+        }
+      }
+    } else {
+      raw = await getRaw(KEYS.AUTH_TOKENS);
+    }
     if (!raw) return null;
     try {
       return JSON.parse(raw) as AuthTokens;
@@ -83,10 +112,40 @@ export const storageService = {
 
   async setAuthTokens(tokens: AuthTokens | null): Promise<void> {
     if (!tokens) {
+      if (isNativeAndroid()) {
+        await nativeSecurity.removeSecret(KEYS.AUTH_TOKENS);
+      }
       await removeRaw(KEYS.AUTH_TOKENS);
       return;
     }
-    await setRaw(KEYS.AUTH_TOKENS, JSON.stringify(tokens));
+    const serialized = JSON.stringify(tokens);
+    if (isNativeAndroid()) {
+      const stored = await nativeSecurity.setSecret(KEYS.AUTH_TOKENS, serialized);
+      if (stored) {
+        await removeRaw(KEYS.AUTH_TOKENS);
+        return;
+      }
+    }
+    await setRaw(KEYS.AUTH_TOKENS, serialized);
+  },
+
+  async getPinnedServer(): Promise<PinnedServerRecord | null> {
+    const raw = await getRaw(KEYS.PINNED_SERVER);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as PinnedServerRecord;
+    } catch {
+      return null;
+    }
+  },
+
+  async setPinnedServer(rec: PinnedServerRecord | null): Promise<void> {
+    if (!rec) {
+      await removeRaw(KEYS.PINNED_SERVER);
+      await nativeSecurity.clearPinnedCa();
+      return;
+    }
+    await setRaw(KEYS.PINNED_SERVER, JSON.stringify(rec));
   },
 
   async getSyncCursor(): Promise<string> {

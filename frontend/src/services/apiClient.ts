@@ -12,6 +12,11 @@ import type {
   WeightUnit,
 } from '@/types/api';
 import { storageService } from './storageService';
+import {
+  assertSecureTransportForCredentials,
+  isNativeAndroid,
+  nativeSecurity,
+} from './nativeSecurity';
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -32,17 +37,61 @@ async function getBaseUrl(): Promise<string> {
   return settings.serverUrl.replace(/\/+$/, '');
 }
 
+async function executeTransport(
+  url: string,
+  init: { method: string; headers: Headers; body?: string; timeoutMs: number },
+): Promise<{ status: number; ok: boolean; text: string }> {
+  if (isNativeAndroid() && url.toLowerCase().startsWith('https://')) {
+    const pinned = await nativeSecurity.hasPinnedHttpsFor(url);
+    if (pinned) {
+      const headerRecord: Record<string, string> = {};
+      init.headers.forEach((v, k) => {
+        headerRecord[k] = v;
+      });
+      const res = await nativeSecurity.pinnedFetch({
+        url,
+        method: init.method,
+        headers: headerRecord,
+        body: init.body,
+        timeoutMs: init.timeoutMs,
+        responseType: 'text',
+      });
+      return {
+        status: res.status,
+        ok: res.status >= 200 && res.status < 300,
+        text: res.body ?? '',
+      };
+    }
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), init.timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: init.method,
+      headers: init.headers,
+      body: init.body,
+      signal: controller.signal,
+    });
+    const text = await res.text();
+    return { status: res.status, ok: res.ok, text };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function request<T>(
   path: string,
-  options: RequestInit & { skipAuth?: boolean; timeoutMs?: number } = {},
+  options: RequestInit & { skipAuth?: boolean; timeoutMs?: number; carriesCredentials?: boolean } = {},
 ): Promise<ApiSuccess<T>> {
   const baseUrl = await getBaseUrl();
   const url = `${baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 12000);
+  const timeoutMs = options.timeoutMs ?? 12000;
+  const method = options.method ?? 'GET';
+  const bodyStr = typeof options.body === 'string' ? options.body : undefined;
 
   const headers = new Headers(options.headers);
-  if (!headers.has('Content-Type') && options.body && typeof options.body === 'string') {
+  if (!headers.has('Content-Type') && bodyStr) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -51,12 +100,21 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${tokens.accessToken}`);
   }
 
+  // Nunca enviar tokens ni códigos de vinculación/login por HTTP sin cifrar fuera de loopback dev
+  if (options.carriesCredentials || headers.has('Authorization')) {
+    try {
+      assertSecureTransportForCredentials(url);
+    } catch (err) {
+      throw new ApiClientError(
+        0,
+        'INSECURE_TRANSPORT',
+        err instanceof Error ? err.message : 'Se requiere HTTPS para transmitir credenciales.',
+      );
+    }
+  }
+
   try {
-    let res = await fetch(url, {
-      ...options,
-      headers,
-      signal: controller.signal,
-    });
+    let res = await executeTransport(url, { method, headers, body: bodyStr, timeoutMs });
 
     // Renovación automática de token en 401 si hay refreshToken
     if (res.status === 401 && !options.skipAuth && tokens?.refreshToken) {
@@ -64,12 +122,11 @@ async function request<T>(
       if (refreshed) {
         tokens = refreshed;
         headers.set('Authorization', `Bearer ${refreshed.accessToken}`);
-        res = await fetch(url, { ...options, headers, signal: controller.signal });
+        res = await executeTransport(url, { method, headers, body: bodyStr, timeoutMs });
       }
     }
 
-    const text = await res.text();
-    const parsed = text ? (JSON.parse(text) as ApiSuccess<T> | ApiError) : null;
+    const parsed = res.text ? (JSON.parse(res.text) as ApiSuccess<T> | ApiError) : null;
 
     if (!res.ok) {
       if (parsed && 'error' in parsed) {
@@ -89,25 +146,30 @@ async function request<T>(
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new ApiClientError(0, 'NETWORK_TIMEOUT', 'Tiempo de espera agotado al conectar con el PC.');
     }
+    const msg = err instanceof Error ? err.message : '';
+    if (/TLS|certificado|huella|pinned/i.test(msg)) {
+      throw new ApiClientError(0, 'TLS_CERT_REJECTED', msg);
+    }
     throw new ApiClientError(
       0,
       'NETWORK_ERROR',
       'No se pudo conectar con el servidor del PC. Verifica la URL y que el servidor esté encendido.',
     );
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
 async function refreshAuthToken(baseUrl: string, refreshToken: string): Promise<AuthTokens | null> {
   try {
-    const res = await fetch(`${baseUrl}/auth/refresh`, {
+    const refreshUrl = `${baseUrl}/auth/refresh`;
+    assertSecureTransportForCredentials(refreshUrl);
+    const res = await executeTransport(refreshUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: new Headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ refreshToken }),
+      timeoutMs: 8000,
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as ApiSuccess<AuthTokens>;
+    if (!res.ok || !res.text) return null;
+    const json = JSON.parse(res.text) as ApiSuccess<AuthTokens>;
     await storageService.setAuthTokens(json.data);
     return json.data;
   } catch {
@@ -116,7 +178,10 @@ async function refreshAuthToken(baseUrl: string, refreshToken: string): Promise<
 }
 
 export const apiClient = {
-  async probeServerInfo(overrideBaseUrl: string): Promise<{
+  async probeServerInfo(
+    overrideBaseUrl: string,
+    expectedCaSha256?: string | null,
+  ): Promise<{
     serverId: string | null;
     name: string | null;
     version: string;
@@ -128,17 +193,20 @@ export const apiClient = {
     timezone?: string;
   }> {
     const clean = overrideBaseUrl.trim().replace(/\/+$/, '');
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5500);
     try {
+      // Si recibimos huella CA fuera de banda (QR) sobre HTTPS, fijar y verificar la CA ANTES de consultar /server/info
+      if (expectedCaSha256 && clean.toLowerCase().startsWith('https://')) {
+        await nativeSecurity.pinCaAndVerify(clean, expectedCaSha256);
+      }
+
       // RC3 v1.2.0: GET /api/v1/server/info (público, sin datos personales)
-      const infoRes = await fetch(`${clean}/server/info`, {
+      const infoRes = await executeTransport(`${clean}/server/info`, {
         method: 'GET',
-        signal: controller.signal,
+        headers: new Headers(),
+        timeoutMs: 6000,
       });
       if (infoRes.ok) {
-        const text = await infoRes.text();
-        const parsed = text ? (JSON.parse(text) as ApiSuccess<any>) : null;
+        const parsed = infoRes.text ? (JSON.parse(infoRes.text) as ApiSuccess<any>) : null;
         if (parsed && 'data' in parsed && parsed.data) {
           return {
             serverId: parsed.data.serverId ?? null,
@@ -165,13 +233,15 @@ export const apiClient = {
       };
     } catch (err) {
       if (err instanceof ApiClientError) throw err;
+      const msg = err instanceof Error ? err.message : '';
+      if (/TLS|certificado|huella|CA|verificado/i.test(msg)) {
+        throw new ApiClientError(0, 'TLS_PIN_MISMATCH', msg);
+      }
       throw new ApiClientError(
         0,
         'NETWORK_ERROR',
         'No se pudo verificar la identidad del servidor. Comprueba que tu PC esté encendido y en la misma red Wi-Fi.',
       );
-    } finally {
-      clearTimeout(timeout);
     }
   },
 
@@ -233,6 +303,7 @@ export const apiClient = {
     const res = await request<AuthTokens>('/auth/pair', {
       method: 'POST',
       skipAuth: true,
+      carriesCredentials: true,
       body: JSON.stringify(payload),
     });
     await storageService.setAuthTokens(res.data);
@@ -243,6 +314,7 @@ export const apiClient = {
     const res = await request<AuthTokens>('/auth/login', {
       method: 'POST',
       skipAuth: true,
+      carriesCredentials: true,
       body: JSON.stringify({ deviceId, password }),
     });
     await storageService.setAuthTokens(res.data);
@@ -371,6 +443,48 @@ export const apiClient = {
     return res.data;
   },
 
+  async createMediaDownloadPlan(payload: {
+    scope: 'routine' | 'day' | 'week' | 'warmups' | 'favorites' | 'exercises' | 'missing' | 'updated' | 'all';
+    routineDayId?: string | null;
+    exerciseIds?: string[];
+    quality?: 'sd' | 'hd';
+    assetTypes?: Array<'avatar' | 'skeleton' | 'equipment' | 'animation' | 'rendered_video' | 'thumbnail'>;
+    include?: { warmups?: boolean };
+    have?: Array<{ id: string; sha256?: string | null; version?: number | null }>;
+  }): Promise<{
+    scope: string;
+    items: Array<{
+      id: string;
+      action: 'download' | 'update' | 'keep';
+      title: string;
+      exerciseId: string | null;
+      movementSlug: string | null;
+      assetType?: string;
+      format?: string;
+      contentType?: string;
+      url: string;
+      thumbnailUrl: string | null;
+      sha256: string | null;
+      sizeBytes: number | null;
+      version: number;
+      reason: string;
+    }>;
+    counts: { download: number; update: number; keep: number };
+    totalBytes: number;
+    downloadBytes: number;
+    surface: string;
+    lanPreferred: boolean;
+    missingExerciseIds: string[];
+    unavailableDependencies?: Array<{ assetId: string; dependencyKey: string; reason: string }>;
+  }> {
+    const res = await request<any>('/media/download-plan', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 10000,
+    });
+    return res.data;
+  },
+
   async confirmMediaDownloads(items: Array<{ id: string; sha256: string }>): Promise<void> {
     if (items.length === 0) return;
     await request('/media/downloads', {
@@ -461,6 +575,104 @@ export const apiClient = {
 
   async generateRotation(payload: RotationGenerateRequest): Promise<RotationPlan> {
     const res = await request<RotationPlan>('/rotations/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async applyRotationPlan(planId: string): Promise<RotationPlan> {
+    const res = await request<RotationPlan>(`/rotations/${planId}/apply`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  async lockRotationWeek(planId: string, week: number, locked: boolean): Promise<RotationPlan> {
+    const res = await request<RotationPlan>(`/rotations/${planId}/weeks/${week}/lock`, {
+      method: 'POST',
+      body: JSON.stringify({ locked }),
+    });
+    return res.data;
+  },
+
+  async regenerateRotationWeek(
+    planId: string,
+    week: number,
+    variant?: number,
+  ): Promise<RotationPlan> {
+    const res = await request<RotationPlan>(`/rotations/${planId}/weeks/${week}/regenerate`, {
+      method: 'POST',
+      body: JSON.stringify(variant !== undefined ? { variant } : {}),
+    });
+    return res.data;
+  },
+
+  async getCurrentRotation(
+    routineId: string,
+    date?: string,
+  ): Promise<{
+    plan: RotationPlan | null;
+    currentWeek: number | null;
+    expired: boolean;
+    date: string;
+  }> {
+    const qs = new URLSearchParams({ routineId });
+    if (date) qs.set('date', date);
+    const res = await request<RotationPlan | null>(`/rotations/current?${qs.toString()}`, {
+      method: 'GET',
+    });
+    const meta = (res.meta ?? {}) as {
+      currentWeek?: number | null;
+      expired?: boolean;
+      date?: string;
+    };
+    return {
+      plan: res.data ?? null,
+      currentWeek: meta.currentWeek ?? null,
+      expired: Boolean(meta.expired),
+      date: meta.date ?? date ?? new Date().toISOString().slice(0, 10),
+    };
+  },
+
+  async getRotationUsage(routineId?: string): Promise<
+    Array<{
+      exerciseId: string;
+      timesUsed: number;
+      lastUsedAt: string | null;
+      rating: 'like' | 'neutral' | 'dislike' | null;
+    }>
+  > {
+    const qs = routineId ? `?${new URLSearchParams({ routineId }).toString()}` : '';
+    const res = await request<
+      Array<{
+        exerciseId: string;
+        timesUsed: number;
+        lastUsedAt: string | null;
+        rating: 'like' | 'neutral' | 'dislike' | null;
+      }>
+    >(`/rotations/usage${qs}`, { method: 'GET' });
+    return res.data ?? [];
+  },
+
+  async substituteRotation(payload: {
+    exerciseId: string;
+    reason: 'boredom' | 'equipment_busy' | 'unwanted' | 'equipment_unavailable' | 'discomfort' | 'try_new';
+    availableEquipmentIds?: string[];
+  }): Promise<{
+    reason: string;
+    reasonLabel: string;
+    autoRecommended: boolean;
+    warning: string | null;
+    candidates: Array<{ exerciseId: string; name: string }>;
+  }> {
+    const res = await request<{
+      reason: string;
+      reasonLabel: string;
+      autoRecommended: boolean;
+      warning: string | null;
+      candidates: Array<{ exerciseId: string; name: string }>;
+    }>('/rotations/substitute', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

@@ -2,7 +2,7 @@
 
 **Antigravity:** continúa con la [orden de Android y avatar 3D](ANTIGRAVITY.md).
 
-Actualización del 14 de diciembre de 2026, RC3. Lee este archivo antes de cambiar código. El primer objetivo es comprobar una instalación limpia en Android y recuperar el historial desde el PC. En paralelo se puede producir el primer clip del avatar.
+Actualización del 15 de diciembre de 2026, Post-RC3 (`1.0-RC4`, `versionCode 5`). Lee este archivo antes de cambiar código. Consulta el [informe Post-RC3 de Antigravity](docs/frontend/POST_RC3_REPORT.md) y la [revisión de pilotos](docs/backend/AVATAR_PILOTS_REVIEW.md). El primer objetivo físico pendiente es instalar en el teléfono Android (instalación limpia confirmada), vincular por QR HTTPS y recuperar el historial desde el PC; en paralelo el paquete de 3 pilotos del avatar 3D ya está producido y validado con 0 errores a espera de revisión visual e importación.
 
 ## Acuerdos del proyecto
 
@@ -24,9 +24,9 @@ Actualización del 14 de diciembre de 2026, RC3. Lee este archivo antes de cambi
 Consulta el [informe de Claude](docs/backend/RC3_SERVER_REPORT.md), la [guía del servidor](docs/backend/RC3_CONNECTION_GUIDE.md), el [contrato RC3](shared/RC3_CONTRACT.md) y la [guía Android](docs/frontend/RC3_ANDROID_CONNECTION.md). Los informes describen una ejecución pasada. Vuelve a medir en el equipo actual.
 
 - [ ] Comprobar el panel local en http://localhost:3000/server y la dirección LAN que muestra. No copiar una IP de los informes. La configuración prevista utiliza HTTPS en el puerto 3443.
-- [ ] Resolver la confianza de la CA local en Android antes del primer intercambio autenticado. Validar la identidad fuera de banda con el QR. Probar que un certificado incorrecto se rechaza. No desactivar TLS ni pasar credenciales por HTTP.
+- [x] Resolver la confianza de la CA local en Android antes del primer intercambio autenticado (`TrueGymSecurityPlugin.java`: Keystore AES-256-GCM + `pinCaAndVerify` por huella QR `tls.caSha256` + `pinnedFetch` sin desactivar TLS ni enviar credenciales por HTTP; cubierto por pruebas unitarias y compilado en APK v5). Falta verificación en teléfono físico contra certificado real e incorrecto.
 - [ ] Verificar si hace falta una regla de firewall. Solicitar permiso antes de aplicarla y limitarla a la red privada. El inicio automático y el acceso remoto siguen siendo opcionales.
-- [ ] Preparar la firma de distribución fuera del repositorio y verificar la APK. La RC3 anterior era debug con versionCode 4. Confirmar versión y firma actuales antes de compilar.
+- [ ] Preparar la firma de distribución fuera del repositorio y verificar la APK. Compilada `frontend/TRUE-Gym-1.0-RC4-debug.apk` (`com.truegym.app`, `versionCode 5`, 25.55 MB, `apksigner` OK); listas `setup-release-signing.ps1` y `build-release-apk.ps1` para generar la clave definitiva fuera de Git antes de la primera instalación física.
 - [ ] En Android físico, escanear el QR, confirmar en el PC, revisar la vista previa y comprobar que el historial aparece sin volver a importar Hevy ni duplicar la rutina. Contrastar cantidades con el servidor actual.
 - [ ] Apagar el PC, registrar una sesión offline, cerrar y reabrir la app, reconectar y sincronizar dos veces. Verificar una única sesión, todas las series, unidades y cero rechazos ocultos. Probar el temporizador con pantalla bloqueada.
 
@@ -34,12 +34,19 @@ Consulta el [informe de Claude](docs/backend/RC3_SERVER_REPORT.md), la [guía de
 
 Empieza con la [investigación de Blender, MPFB2, modelos y licencias](docs/backend/AVATAR_3D_RESEARCH.md). Revisa el [contrato del avatar](shared/AVATAR_MEDIA_CONTRACT.md), las [licencias del servidor](docs/backend/RC3_MEDIA_LICENSES.md) y las [fuentes visuales](docs/frontend/ASSET_LICENSES.md). Algunas fuentes se consultaron solo mediante extractos. Verifica la licencia del recurso concreto y la redistribución de mallas, texturas, esqueletos y movimientos por separado. Registra URL, autor, versión, fecha, permisos, atribución y motivos de descarte.
 
-- [ ] Conciliar por UUID, variante y día los 31 ejercicios activos del [inventario del servidor](shared/RC3_MEDIA_COVERAGE.json) y los 36 del [informe Android](docs/frontend/RC3_VIDEO_COVERAGE.md). Identificar qué cuenta cada lista antes de calcular cobertura. No editar el inventario generado a mano.
-- [ ] El inventario inicial registra cero animaciones continuas publicadas. Los WebP actuales sirven de referencia visual. Una ilustración o tres poses no cuentan como video. Hay que obtener o crear una malla articulada para animarla. Revisar las herramientas instaladas y consultar antes de instalar software pesado.
-- [ ] Usar un único avatar atlético adulto en grafito, músculos principales en verde lima y secundarios en verde oscuro. Producir primero press inclinado con mancuernas, curl con mancuernas y sentadilla con barra. Medir tiempo de render y tamaño del primer clip antes de producir en lote.
-- [ ] Revisar apoyos, trayectoria de cargas, articulaciones, cámara, bucle y correspondencia exacta con la variante. No presentar movimientos pendientes de revisión como técnica certificada. Revisar también las instrucciones de los 38 movimientos de movilidad.
-- [ ] Preparar el paquete según el contrato. Desde backend, validar primero con npm run media:import -- "RUTA_DEL_PAQUETE" --dry-run. Importar sin el último indicador solo tras revisar el resultado. Revisar y publicar en el panel. Regenerar el inventario con npm run media:coverage en el servidor que contiene los recursos.
-- [ ] Probar reproducción en Android, pausa, velocidad, descarga por Wi-Fi, reanudación, verificación SHA-256 y reproducción en modo avión. Ampliar a toda la rutina, variantes activas, calentamientos y estiramientos. Contar solo recursos del movimiento correcto, revisados y publicados.
+- [x] Conciliar por UUID, variante y día los 31 ejercicios activos del [inventario del servidor](shared/RC3_MEDIA_COVERAGE.json) y los 36 del [informe Android](docs/frontend/RC3_VIDEO_COVERAGE.md). Corregidos 5 UUID provisionales en `frontend/src/persistence/seedData.ts` y alineado `mediaManifest.ts` (`31 + 7 variantes/sustituciones − 2 principales omitidos = 36`; Farmer Walk excluido).
+- [x] El inventario inicial registra cero animaciones continuas publicadas. Instalados con autorización del usuario **Blender 4.2.9 LTS** portátil y **MPFB2** (assets CC0 1.0 Universal, documentado en [ASSET_LICENSES.md](docs/frontend/ASSET_LICENSES.md)).
+- [x] Producido el avatar atlético adulto único en grafito (`#3A3D40`, pantalón `#14181C`, primario `#C4FF43`, secundario `#3F6B16`) y los 3 primeros pilotos (`press-inclinado-mancuernas`, `curl-mancuernas`, `sentadilla-barra`) con `frontend/avatar-pipeline/build_avatar_pilots.py`. Corregidos agarre con puños cerrados, barra sobre trapecio, máscaras suaves y tamaño de `athlete-v1.glb` (215 KB Draco). MP4s: 319 KB, 379 KB y 553 KB (~3.3–4.3 min/clip).
+- [ ] Revisar con el usuario los 3 pilotos (fotogramas en `docs/frontend/screenshots-post-rc3/07`–`09`, decisión sobre estilo maniquí/pies descalzos) y las instrucciones de los 38 movimientos de movilidad. No presentar movimientos pendientes de revisión como técnica certificada.
+- [ ] Paquete validado con 0 errores (`media:validate`: 13/13 recursos; `media:import --dry-run`: 0 errores, BD real intacta). Falta importar sin `--dry-run` tras aprobación del usuario, aprobar/publicar en `http://localhost:3000/server` y regenerar cobertura con `npm run media:coverage`.
+- [ ] Probar reproducción en Android físico, pausa, velocidad, descarga por Wi-Fi (`download-plan` con `assetTypes: ["rendered_video", "thumbnail"]`, reanudación `Range` + `If-Range` y verificación SHA-256 ya cubiertos en pruebas automatizadas) y reproducción en modo avión. Ampliar luego a los 28 ejercicios activos restantes, variantes y 38 movimientos de movilidad.
+
+- [ ] Producir los 28 ejercicios restantes siguiendo [AVATAR_PRODUCTION_PLAN.json](shared/AVATAR_PRODUCTION_PLAN.json) (generado con npm run media:plan; músculos y equipo del catálogo, técnica por definir). Orden sugerido: 12 con mancuernas o barra ya modeladas; después polea (7), máquina (6), barra Z (2) y soporte para fondos (1).
+
+## P1b · Rotación semanal
+
+- [x] Servidor: `POST /workouts/start` aplica el plan de rotación vigente con la fecha local del usuario (ver [rotacion.md](docs/backend/rotacion.md) y `backend/test/rotation-session.test.ts`).
+- [ ] App: aplicar el plan al iniciar la sesión, también sin conexión, e igualar la lógica local a la del servidor (orden para Antigravity del 15-12-2026).
 
 ## Verificación y relevo
 
@@ -55,4 +62,7 @@ foreach ($part in 'backend','frontend') {
 
 La prueba con CSV personales es opcional y requiere HEVY_DIR explícito. Para Android consulta [compilación](docs/frontend/ANDROID_BUILD.md). Distingue las pruebas automatizadas de la validación física. Actualiza este documento al terminar con resultados verificables, pendientes, decisiones del usuario y enlaces a la investigación nueva. Evita incluir direcciones privadas o secretos.
 
-Verificación del 14 de diciembre de 2026 en copia aislada de a000de8: TypeScript correcto en ambas carpetas, 75 pruebas del backend y 32 del frontend aprobadas. Se omitió la prueba de CSV privados. Falta validar el teléfono físico.
+Verificación del 15 de diciembre de 2026 (Post-RC3, detalles en [POST_RC3_REPORT.md](docs/frontend/POST_RC3_REPORT.md)):
+- **Automatizadas (PC):** TypeScript (`typecheck`) y `build` correctos en `backend` y `frontend`; **76 pruebas del backend** (1 omitida: CSV privados) y **37 pruebas del frontend** (10/10 archivos) aprobadas; `npx cap sync android` y `gradlew assembleDebug` OK (`frontend/TRUE-Gym-1.0-RC4-debug.apk`, `versionCode 5`, 25.55 MB, `apksigner` OK); `media:validate` y `media:import --dry-run` OK con **13/13 recursos y 0 errores** (sin tocar `backend/data/true-gym.db`).
+- **Decisiones del usuario:** confirmó que todavía no había instalado ninguna APK en el teléfono (instalación limpia) y autorizó instalar Blender 4.2.9 LTS + MPFB2 CC0.
+- **Pendiente físico:** validación real en teléfono Android (firma release definitiva, regla de firewall privada si hace falta, QR HTTPS real, recuperación de Hevy, sesión offline con PC apagado y temporizador con pantalla bloqueada), más aprobación visual e importación/publicación de los 3 pilotos en el servidor.

@@ -402,6 +402,8 @@ export interface WorkoutExercise extends SyncBase {
   discomfort?: boolean;
   /** Release 1: configuración de máquina usada (asiento, respaldo…). */
   machineSettingId?: UUID | null;
+  /** Sólo en respuestas (GET /workouts/{id}/full, POST /workouts/start): el ejercicio viene del plan de rotación aplicado. No se envía en sync. */
+  rotation?: { planId: UUID; week: number; kind: 'rotated' | 'combined'; originalExerciseId: UUID; plannedSets: number | null; reason: string };
 }
 /**
  * Clasificación de una serie (Release 1). Se deriva de setType + warmupKind sin romper SetType:
@@ -1142,6 +1144,8 @@ export interface MediaDownloadPlanRequest {
   exerciseIds?: UUID[];
   quality?: MediaQuality;
   include?: { warmups?: boolean };
+  /** Opcional: sólo estos tipos (más sus dependencias obligatorias). App sin visor 3D: ['rendered_video', 'thumbnail']. */
+  assetTypes?: MediaAssetType[];
   have?: Array<{ id: UUID; sha256?: string | null; version?: number | null }>;
 }
 export interface MediaDownloadPlanItem { id: UUID; action: 'download' | 'update' | 'keep'; assetType: MediaAssetType; title: string; exerciseId: UUID | null; movementSlug: string | null; url: string; thumbnailUrl: string | null; sha256: string | null; sizeBytes: number | null; version: number; reason: string }

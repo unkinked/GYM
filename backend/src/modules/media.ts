@@ -247,7 +247,9 @@ export function listAssets(db: DB, f: { kind?: string; exerciseId?: string; move
  */
 export function withDependencies(db: DB, selected: MediaItem[]): { items: MediaItem[]; unavailableDependencies: string[] } {
   const byId = new Map(selected.map((i) => [String(i.id), i]));
-  const queue = selected.flatMap((i) => i.dependencies);
+  // Sólo se siguen las dependencias obligatorias: una opcional (p. ej. el vídeo «rendered_from» su animación)
+  // no debe arrastrar el avatar 3D completo a un dispositivo que sólo pidió el vídeo.
+  const queue = selected.flatMap((i) => i.dependencies.filter((d) => d.required));
   const unavailable = new Set<string>();
   while (queue.length) {
     const d = queue.shift()!;
@@ -255,11 +257,24 @@ export function withDependencies(db: DB, selected: MediaItem[]): { items: MediaI
     const [dep] = listAssets(db, { ids: [d.assetId] });
     if (!dep) { if (d.required) unavailable.add(d.assetId); continue; }
     byId.set(d.assetId, dep);
-    queue.push(...dep.dependencies);
+    queue.push(...dep.dependencies.filter((x) => x.required));
   }
-  // Compartidos primero: la app los descarga antes que lo que los usa
-  const leaf = (i: MediaItem) => Number(i.assetType === 'rendered_video' || i.assetType === 'animation');
-  return { items: [...byId.values()].sort((a, b) => leaf(a) - leaf(b)), unavailableDependencies: [...unavailable] };
+  // Orden topológico: cada recurso aparece después de todo aquello de lo que depende
+  // (esqueleto → avatar → equipamiento → animación → vídeo), así la app puede descargar en orden.
+  const ordered: MediaItem[] = [];
+  const placed = new Set<string>();
+  const place = (id: string, stack: Set<string>) => {
+    if (placed.has(id) || stack.has(id)) return;
+    const it = byId.get(id);
+    if (!it) return;
+    stack.add(id);
+    for (const d of it.dependencies) place(d.assetId, stack); // las opcionales sólo ordenan si ya están en el plan
+    stack.delete(id);
+    placed.add(id);
+    ordered.push(it);
+  };
+  for (const id of byId.keys()) place(id, new Set());
+  return { items: ordered, unavailableDependencies: [...unavailable] };
 }
 export function getAsset(db: DB, id: string): Record<string, unknown> | undefined {
   return get(db, `${SELECT} WHERE a.id = ? AND a.deleted_at IS NULL`, id);

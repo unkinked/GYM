@@ -25,6 +25,22 @@ Es determinista: con la misma rutina, preferencias, `seed`, `variant` y fecha pr
 5. **Regenerar**: se cambia `variant` o `seed`. La propuesta anterior sin aplicar se descarta y aplicar una nueva descarta la aplicada antes en ese ciclo.
 6. Ciclo de `cycleWeeks` (4 por defecto) con rotación semanal. Ambos valores se configuran en `preferences.rotation`.
 
+## Aplicación a la sesión (2026-12-15)
+
+`POST /workouts/start` con `routineDayId` (`domain/rotation-apply.ts`) busca el plan `applied` de la rutina con `cycleStart <= fecha` más reciente. Usa la **fecha local** del usuario (`preferences.timezone`, por defecto America/Bogota). Semana = `floor(días desde cycleStart / 7) + 1`; fuera de `1..weeks` no hay rotación.
+
+Para cada hueco del día en esa semana:
+- `stable`: se registra el ejercicio original.
+- `rotated`: se registra el ejercicio del plan.
+- `combined`: se registran los dos ejercicios, consecutivos y con el mismo `routineExerciseId` y `supersetGroup`.
+- `excluded`: no se programa.
+
+`routineExerciseId` siempre apunta al hueco original. `applyRotation: false` inicia la rutina original (volver al original sólo hoy). Sin plan aplicado o fuera de ciclo, la sesión es la de siempre.
+
+`GET /workouts/{id}/full` marca cada ejercicio que vino del plan con `rotation { week, kind, originalExerciseId, plannedSets, reason }`. Si el usuario lo cambió a mano, la marca desaparece.
+
+El historial, los récords y las estadísticas siguen calculándose por `exerciseId` real: un ejercicio rotado tiene su propio historial y no hereda el del original. Lo comprueba `test/rotation-session.test.ts`, con una sesión offline sincronizada dos veces y unidades kg/lb conservadas.
+
 ## Sustitución puntual
 
 `POST /rotations/substitute` recibe `{ exerciseId, reason }`. Los motivos posibles son: aburrimiento, equipo ocupado, ejercicio no deseado, equipo no disponible, molestia y probar algo nuevo.

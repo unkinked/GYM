@@ -22,6 +22,7 @@ import * as hevy from './domain/hevy/importer.js';
 import * as sync from './domain/sync.js';
 import { barbellTotal, computeLoad, convert, snapToScale, toKg } from './domain/weights.js';
 import { generateRotation, substitute, type RotDay, type RotExercise } from './domain/rotation.js';
+import { appliedPlanFor, localDate } from './domain/rotation-apply.js';
 import { backupBeforeMigrations, startBackupScheduler } from './modules/backup.js';
 import { registerRelease1, imageKind, MAX_IMAGE_BYTES } from './routes/release1.js';
 import { registerRc3Api, syncCompleteness } from './routes/rc3.js';
@@ -280,7 +281,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
 
     // ---------------------------------------------------------- Entrenamientos
     api.post('/workouts/start', async (req, reply) => {
-      const body = parse(z.object({ id: z.string().uuid().optional(), routineDayId: z.string().uuid().optional(), title: z.string().max(150).optional(), startedAt: z.string().datetime({ offset: true }).optional() }), req.body);
+      const body = parse(z.object({ id: z.string().uuid().optional(), routineDayId: z.string().uuid().optional(), title: z.string().max(150).optional(), startedAt: z.string().datetime({ offset: true }).optional(), applyRotation: z.boolean().optional() }), req.body);
       reply.code(201);
       return ok(svc.startWorkout(ctxOf(req), body));
     });
@@ -504,14 +505,15 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
       for (const r of all(db, "SELECT id FROM rotation_plans WHERE user_id = ? AND routine_id = ? AND cycle_start = ? AND status = 'applied' AND deleted_at IS NULL", ctx.userId, p.routineId, p.cycleStart)) update(ctx, 'rotation-plans', String(r.id), { status: 'discarded' });
       return ok(update(ctx, 'rotation-plans', req.params.id, { status: 'applied' }));
     });
-    api.get<{ Querystring: { routineId?: string } }>('/rotations/current', async (req) => {
+    api.get<{ Querystring: { routineId?: string; date?: string } }>('/rotations/current', async (req) => {
       const ctx = ctxOf(req);
       if (!req.query.routineId) throw badRequest('routineId es obligatorio');
-      const r = get(db, "SELECT id FROM rotation_plans WHERE user_id = ? AND routine_id = ? AND status = 'applied' AND deleted_at IS NULL AND cycle_start <= ? ORDER BY cycle_start DESC LIMIT 1", ctx.userId, req.query.routineId, new Date().toISOString().slice(0, 10));
-      const plan = r ? findById(ctx, 'rotation-plans', String(r.id)) : null;
-      if (!plan) return ok(null);
-      const week = Math.floor((Date.now() - Date.parse(String(plan.cycleStart))) / (7 * 86400000)) + 1;
-      return ok(plan, { currentWeek: week <= Number(plan.weeks) ? week : null, expired: week > Number(plan.weeks) });
+      if (req.query.date && !/^\d{4}-\d{2}-\d{2}$/.test(req.query.date)) throw badRequest('date debe ser YYYY-MM-DD');
+      // Fecha local del usuario (no UTC): en Bogotá, el domingo a las 21:00 sigue en la misma semana
+      const date = req.query.date ?? localDate(Date.now(), tzOf(ctx));
+      const found = appliedPlanFor(ctx, req.query.routineId, date);
+      if (!found) return ok(null, { date });
+      return ok(found.plan, { currentWeek: found.week, expired: found.expired, date });
     });
     api.post('/rotations/substitute', async (req) => {
       const ctx = ctxOf(req);

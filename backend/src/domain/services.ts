@@ -7,6 +7,7 @@ import { type Ctx, create, findById, registerComputeHook, softDelete, update } f
 import { badRequest, invalidState, notFound } from '../lib/errors.js';
 import { nowIso, stableUuid, uuid } from '../lib/util.js';
 import { computeLoad } from './weights.js';
+import { rotationForDay } from './rotation-apply.js';
 import { bestRecords, isValidForStats, isWorkingSet, setVolumeKg, summarize, type SetLike } from './volume.js';
 import { epley1RM } from './weights.js';
 import { PERSONAL_DAYS, PERSONAL_ROUTINE, PERSONAL_TEMPLATE_KEY } from './routine-template.js';
@@ -125,7 +126,7 @@ export function reorder(ctx: Ctx, routineId: string, body: { dayIds?: string[]; 
 }
 
 // ------------------------------------------------------------------ Entrenamientos
-export function startWorkout(ctx: Ctx, body: { id?: string; routineDayId?: string; title?: string; startedAt?: string }) {
+export function startWorkout(ctx: Ctx, body: { id?: string; routineDayId?: string; title?: string; startedAt?: string; applyRotation?: boolean }) {
   return transaction(ctx.db, () => {
     if (body.id) {
       const ex = findById(ctx, 'workouts', body.id);
@@ -140,10 +141,22 @@ export function startWorkout(ctx: Ctx, body: { id?: string; routineDayId?: strin
       items = all(ctx.db, 'SELECT id FROM routine_exercises WHERE routine_day_id = ? AND deleted_at IS NULL AND is_active = 1 AND exercise_id IS NOT NULL ORDER BY position', body.routineDayId)
         .map((r) => findById(ctx, 'routine-exercises', String(r.id))!);
     }
-    const { record: w } = create(ctx, 'workouts', { id: body.id ?? uuid(), routineDayId: body.routineDayId ?? null, title, status: 'in_progress', startedAt: body.startedAt ?? nowIso(), source: 'user' });
-    items.forEach((re, i) => {
-      create(ctx, 'workout-exercises', { workoutId: w.id, exerciseId: re.exerciseId, routineExerciseId: re.id, position: i, supersetGroup: re.supersetGroup ?? null });
-    });
+    const startedAt = body.startedAt ?? nowIso();
+    const { record: w } = create(ctx, 'workouts', { id: body.id ?? uuid(), routineDayId: body.routineDayId ?? null, title, status: 'in_progress', startedAt, source: 'user' });
+    // Rotación semanal: si hay un plan aplicado vigente, la sesión usa sus ejercicios (mismo hueco, mismas series).
+    // applyRotation:false inicia la sesión con la rutina original (p. ej. «volver al original» sólo hoy).
+    const rot = body.routineDayId && body.applyRotation !== false ? rotationForDay(ctx, body.routineDayId, startedAt) : null;
+    const slotOf = new Map((rot?.slots ?? []).map((s) => [s.routineExerciseId, s]));
+    let pos = 0;
+    for (const re of items) {
+      const slot = slotOf.get(String(re.id));
+      if (slot?.kind === 'excluded') continue;
+      const exerciseId = slot?.exerciseId ?? re.exerciseId;
+      create(ctx, 'workout-exercises', { workoutId: w.id, exerciseId, routineExerciseId: re.id, position: pos++, supersetGroup: re.supersetGroup ?? null });
+      if (slot?.kind === 'combined' && slot.combinedWith) {
+        create(ctx, 'workout-exercises', { workoutId: w.id, exerciseId: slot.combinedWith.exerciseId, routineExerciseId: re.id, position: pos++, supersetGroup: re.supersetGroup ?? null });
+      }
+    }
     return workoutFull(ctx, String(w.id));
   });
 }
@@ -156,6 +169,18 @@ export function workoutFull(ctx: Ctx, id: string) {
     const sets = all(ctx.db, 'SELECT id FROM workout_sets WHERE workout_exercise_id = ? AND deleted_at IS NULL ORDER BY position', r.id).map((s) => findById(ctx, 'workout-sets', String(s.id))!);
     return { ...we, exercise: findById(ctx, 'exercises', String(we.exerciseId)), sets };
   });
+  // Marca informativa (no se guarda): qué ejercicios vienen del plan de rotación y a cuál sustituyen
+  const rot = w.routineDayId ? rotationForDay(ctx, String(w.routineDayId), String(w.startedAt)) : null;
+  if (rot) {
+    const slotOf = new Map(rot.slots.map((s) => [s.routineExerciseId, s]));
+    for (const e of exercises as Array<Rec & { rotation?: unknown }>) {
+      const s = e.routineExerciseId ? slotOf.get(String(e.routineExerciseId)) : undefined;
+      if (!s || s.kind === 'stable' || s.kind === 'excluded') continue;
+      const planned = e.exerciseId === s.exerciseId ? s.sets : s.combinedWith && e.exerciseId === s.combinedWith.exerciseId ? s.combinedWith.sets : null;
+      if (planned === null) continue; // el usuario lo cambió a mano: ya no es el ejercicio del plan
+      e.rotation = { planId: rot.planId, week: rot.week, kind: s.kind, originalExerciseId: s.originalExerciseId, plannedSets: planned, reason: s.reason };
+    }
+  }
   return { ...w, exercises };
 }
 

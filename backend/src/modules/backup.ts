@@ -161,32 +161,75 @@ export function pruneBackups(dir: string, keep: number): number {
 }
 
 let schedulerHours = 0;
+let schedulerDir: string | null = null;
 let schedulerStart = 0;
-let lastAuto: string | null = null;
+let startupDelay = 0;
+/** Fecha de la copia más reciente en disco (de cualquier tipo: automática, manual, pre-migración…). */
+function lastBackupMs(dir: string): number | null {
+  const times = listBackups(dir).map((b) => Date.parse(b.createdAt)).filter((t) => Number.isFinite(t));
+  return times.length ? Math.max(...times) : null;
+}
+/** Momento en que toca la próxima copia: intervalo desde la última copia real; si ya pasó, poco después de arrancar. */
+function dueMs(): number | null {
+  if (!(schedulerHours > 0) || !schedulerDir) return null;
+  const last = lastBackupMs(schedulerDir);
+  const earliest = schedulerStart + startupDelay; // nunca durante el arranque
+  return last === null ? earliest : Math.max(last + schedulerHours * 3600_000, earliest);
+}
 /** Próxima copia automática (null si el programador está apagado). */
 export function nextAutoBackupAt(): string | null {
-  if (!(schedulerHours > 0)) return null;
-  const base = lastAuto ? Date.parse(lastAuto) : schedulerStart;
-  return new Date(base + schedulerHours * 3600_000).toISOString();
+  const due = dueMs();
+  return due === null ? null : new Date(due).toISOString();
 }
 
-/** Programador en proceso (sólo mientras el servidor está en marcha; no crea tareas del sistema). */
-export function startBackupScheduler(db: DB, cfg: { dir: string; photosDir: string; intervalHours: number; keep: number; serverDir?: string | null }, log: (msg: string) => void): () => void {
+/**
+ * Programador en proceso (sólo mientras el servidor está en marcha; no crea tareas del sistema).
+ * La próxima copia se calcula desde la ÚLTIMA COPIA REAL en disco, no desde el arranque: reiniciar el
+ * servidor o apagar el PC no la aplaza. Si al arrancar ya tocaba, se hace tras `startupDelayMs`.
+ * Revisa el reloj cada `checkMs` (por defecto 15 min) para no depender de un temporizador largo
+ * que se desajusta con la suspensión del PC. Cada copia automática se verifica al crearla.
+ */
+export function startBackupScheduler(
+  db: DB,
+  cfg: { dir: string; photosDir: string; intervalHours: number; keep: number; serverDir?: string | null },
+  log: (msg: string) => void,
+  opts: { now?: () => number; checkMs?: number; startupDelayMs?: number } = {},
+): (() => void) & { tick: () => boolean } {
+  const now = opts.now ?? Date.now;
   schedulerHours = cfg.intervalHours;
-  if (!(cfg.intervalHours > 0)) return () => {};
-  schedulerStart = Date.now();
-  const timer = setInterval(() => {
+  schedulerDir = cfg.dir;
+  schedulerStart = now();
+  startupDelay = opts.startupDelayMs ?? 120_000;
+  let running = false;
+  const tick = (): boolean => {
+    if (running || !(cfg.intervalHours > 0)) return false;
+    const due = dueMs();
+    if (due === null || now() < due) return false;
+    running = true;
     try {
       const b = createBackup(db, cfg.dir, { photosDir: cfg.photosDir, label: 'auto', serverDir: cfg.serverDir ?? null });
-      lastAuto = b.createdAt;
+      const info = resolveBackup(cfg.dir, b.name);
+      const v = info ? verifyBackup(info) : null;
       const pruned = pruneBackups(cfg.dir, cfg.keep);
-      log(`Copia automática creada (${b.name}, integridad ${b.manifest.integrity}); ${pruned} antiguas eliminadas`);
+      if (v?.ok) log(`Copia automática creada y verificada (${b.name}, integridad ${v.integrity}); ${pruned} antiguas eliminadas`);
+      else log(`ATENCIÓN: la copia automática ${b.name} no superó la verificación: ${(v?.problems ?? ['sin datos']).join('; ')}`);
+      return true;
     } catch (e) {
       log(`Error en copia automática: ${(e as Error).message}`);
+      return false;
+    } finally {
+      running = false;
     }
-  }, cfg.intervalHours * 3600_000);
+  };
+  const stop = (() => {}) as (() => void) & { tick: () => boolean };
+  if (!(cfg.intervalHours > 0)) { stop.tick = tick; return stop; }
+  const timer = setInterval(tick, opts.checkMs ?? 15 * 60_000);
   timer.unref();
-  return () => clearInterval(timer);
+  const first = setTimeout(tick, startupDelay + 1_000);
+  first.unref();
+  const stopper = (() => { clearInterval(timer); clearTimeout(first); }) as (() => void) & { tick: () => boolean };
+  stopper.tick = tick;
+  return stopper;
 }
 
 

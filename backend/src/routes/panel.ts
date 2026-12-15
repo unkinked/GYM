@@ -23,7 +23,7 @@ import { createPairingCode, invalidatePairingCodes, pairingStatus } from '../mod
 import { createBackup, listBackups, nextAutoBackupAt, pruneBackups, resolveBackup, verifyBackup } from '../modules/backup.js';
 import { recentEvents, recordEvent } from '../modules/events.js';
 import { checkAdminKey, detectLan, hostInfo, type LanAddress } from '../modules/server-host.js';
-import { listAssets, scanMedia, setReview } from '../modules/media.js';
+import { getAsset, listAssets, safeMediaPath, scanMedia, sendRanged, setReview, thumbMime } from '../modules/media.js';
 import { mediaCoverage } from './rc3.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -128,7 +128,7 @@ export function registerServerPanel(app: FastifyInstance, deps: PanelDeps): void
     p.addHook('onRequest', async (req, reply) => {
       if (!LOCAL_HOSTS.has(hostOf(req.headers.host))) throw new AppError(403, 'FORBIDDEN', 'El panel sólo está disponible en http://localhost');
       reply.header('X-Frame-Options', 'DENY').header('Referrer-Policy', 'no-referrer').header('X-Content-Type-Options', 'nosniff').header('Cache-Control', 'no-store')
-        .header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+        .header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
       const path = req.url.split('?')[0]!;
       if (!path.startsWith('/server/api/')) return;
       if (!checkAdminKey(config, req.headers['x-admin-key'] as string | undefined)) throw unauthorized('Clave de administración ausente o incorrecta (abre el panel con Open-TrueGymPanel.ps1)');
@@ -196,7 +196,17 @@ export function registerServerPanel(app: FastifyInstance, deps: PanelDeps): void
     // --- Multimedia
     p.get('/server/api/media', async () => {
       const items = listAssets(db, { includeUnavailable: true, includeUnpublished: true });
-      return ok(items.map((i) => ({ id: i.id, title: i.title, kind: i.targetKind, assetType: i.assetType, format: i.format, angle: i.angle, quality: i.quality, published: i.published, dependencies: i.dependencies.length, exerciseId: i.exerciseId, movementSlug: i.movementSlug, availability: i.availability, reviewStatus: i.reviewStatus, sizeBytes: i.sizeBytes, license: i.license, author: i.author, sourceUrl: i.sourceUrl, durationSeconds: i.durationSeconds, resolution: i.resolution, exerciseName: i.exerciseId ? (get(db, 'SELECT name FROM exercises WHERE id = ?', i.exerciseId)?.name ?? null) : null })), { count: items.length });
+      return ok(items.map((i) => ({ id: i.id, title: i.title, kind: i.targetKind, assetType: i.assetType, format: i.format, angle: i.angle, quality: i.quality, published: i.published, dependencies: i.dependencies.length, exerciseId: i.exerciseId, movementSlug: i.movementSlug, availability: i.availability, reviewStatus: i.reviewStatus, sizeBytes: i.sizeBytes, license: i.license, author: i.author, sourceUrl: i.sourceUrl, durationSeconds: i.durationSeconds, resolution: i.resolution, hasThumbnail: Boolean(i.thumbnailUrl), exerciseName: i.exerciseId ? (get(db, 'SELECT name FROM exercises WHERE id = ?', i.exerciseId)?.name ?? null) : null })), { count: items.length });
+    });
+    // Vista previa para revisar ANTES de publicar: sirve también lo no publicado, sólo en localhost y con clave
+    p.get<{ Params: { id: string }; Querystring: { thumb?: string } }>('/server/api/media/:id/preview', async (req, reply) => {
+      const a = getAsset(db, req.params.id);
+      if (!a || a.availability !== 'available') throw notFound('Recurso multimedia');
+      if (req.query.thumb === '1') {
+        if (!a.thumb_rel_path) throw notFound('Miniatura');
+        return sendRanged(req, reply, safeMediaPath(config.MEDIA_DIR, String(a.thumb_rel_path)), thumbMime(String(a.thumb_rel_path)), null);
+      }
+      return sendRanged(req, reply, safeMediaPath(config.MEDIA_DIR, String(a.rel_path)), String(a.content_type), a.sha256 ? String(a.sha256) : null);
     });
     p.post('/server/api/media/scan', async () => ok(await scanMedia(db, config.MEDIA_DIR)));
     // Revisión técnica/visual y publicación (sólo lo publicado llega a la app)

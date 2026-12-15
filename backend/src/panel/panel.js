@@ -69,12 +69,32 @@
   }
   async function loadMedia() {
     const d = await api('media');
-    $('mediaList').innerHTML = d.length ? d.map((x) => `<tr><td>${esc(x.title)}<br><span class="muted">${esc(x.assetType)} · ${esc(x.format || '')}${x.angle ? ` · ${esc(x.angle)}` : ''}${x.durationSeconds ? ` · ${Math.round(x.durationSeconds)} s` : ''}${x.resolution ? ` · ${esc(x.resolution)}` : ''}</span></td><td>${esc(x.exerciseName || x.movementSlug || (x.kind === 'shared' ? 'compartido' : '—'))}</td><td>${x.availability === 'available' ? '<span class="ok">disponible</span>' : `<span class="warn">${esc(x.availability)}</span>`}<br><span class="muted">${esc(x.reviewStatus)} · ${x.published ? 'publicado' : 'sin publicar'}</span></td><td>${esc(x.license || '')}<br><span class="muted">${esc(x.author || '')}</span></td><td>${fmtBytes(x.sizeBytes)}</td><td>${x.availability !== 'available' ? '' : x.published ? `<button data-unpub="${esc(x.id)}">Retirar</button>` : `<button data-pub="${esc(x.id)}">Aprobar y publicar</button> <button class="danger" data-rej="${esc(x.id)}">Rechazar</button>`}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">Biblioteca vacía: todavía no hay animaciones del avatar importadas.</td></tr>';
+    $('mediaList').innerHTML = d.length ? d.map((x) => `<tr><td>${esc(x.title)}<br><span class="muted">${esc(x.assetType)} · ${esc(x.format || '')}${x.angle ? ` · ${esc(x.angle)}` : ''}${x.durationSeconds ? ` · ${Math.round(x.durationSeconds)} s` : ''}${x.resolution ? ` · ${esc(x.resolution)}` : ''}</span></td><td>${esc(x.exerciseName || x.movementSlug || (x.kind === 'shared' ? 'compartido' : '—'))}</td><td>${x.availability === 'available' ? '<span class="ok">disponible</span>' : `<span class="warn">${esc(x.availability)}</span>`}<br><span class="muted">${esc(x.reviewStatus)} · ${x.published ? 'publicado' : 'sin publicar'}</span></td><td>${esc(x.license || '')}<br><span class="muted">${esc(x.author || '')}</span></td><td>${fmtBytes(x.sizeBytes)}</td><td>${x.availability === 'available' && (x.assetType === 'rendered_video' || x.hasThumbnail) ? `<button class="ghost" data-view="${esc(x.id)}" data-title="${esc(x.title)}" data-video="${x.assetType === 'rendered_video' ? 1 : 0}">Ver</button> ` : ''}${x.availability !== 'available' ? '' : x.published ? `<button data-unpub="${esc(x.id)}">Retirar</button>` : `<button data-pub="${esc(x.id)}">Aprobar y publicar</button> <button class="danger" data-rej="${esc(x.id)}">Rechazar</button>`}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">Biblioteca vacía: todavía no hay animaciones del avatar importadas.</td></tr>';
     const review = (id, body) => api(`media/${id}/review`, { method: 'POST', body: JSON.stringify(body) }).then(refresh).catch((e) => alert(e.message));
     for (const b of document.querySelectorAll('[data-pub]')) b.onclick = () => { if (confirm('¿Revisaste visualmente este recurso? Se publicará para la app.')) review(b.dataset.pub, { reviewStatus: 'visual_reviewed', published: true }); };
+    for (const b of document.querySelectorAll('[data-view]')) b.onclick = () => preview(b.dataset.view, b.dataset.title, b.dataset.video === '1').catch((e) => alert(e.message));
     for (const b of document.querySelectorAll('[data-unpub]')) b.onclick = () => review(b.dataset.unpub, { published: false });
     for (const b of document.querySelectorAll('[data-rej]')) b.onclick = () => { const n = prompt('Motivo del rechazo (opcional):') ?? null; review(b.dataset.rej, { reviewStatus: 'rejected', reviewNotes: n, published: false }); };
   }
+  // Vista previa: se descarga con la clave (cabecera) y se reproduce desde un blob local
+  let previewUrl = null;
+  function closePreview() { if (previewUrl) URL.revokeObjectURL(previewUrl); previewUrl = null; $('previewVideo').pause(); $('previewVideo').removeAttribute('src'); $('preview').hidden = true; }
+  async function preview(id, title, isVideo) {
+    closePreview();
+    const r = await fetch(`/server/api/media/${encodeURIComponent(id)}/preview${isVideo ? '' : '?thumb=1'}`, { headers: { 'X-Admin-Key': key || '' } });
+    if (r.status === 401) { showLogin(); throw new Error('No autorizado'); }
+    if (!r.ok) throw new Error(`No se pudo cargar la vista previa (HTTP ${r.status})`);
+    previewUrl = URL.createObjectURL(await r.blob());
+    $('previewTitle').textContent = title;
+    $('previewVideo').hidden = !isVideo; $('previewImg').hidden = isVideo;
+    if (isVideo) { const v = $('previewVideo'); v.src = previewUrl; v.playbackRate = Number($('previewRate').value); v.play().catch(() => {}); }
+    else $('previewImg').src = previewUrl;
+    $('preview').hidden = false;
+    $('preview').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  $('previewClose').onclick = closePreview;
+  $('previewRate').onchange = () => { $('previewVideo').playbackRate = Number($('previewRate').value); };
+
   async function loadEvents() {
     const d = await api('events?level=error');
     $('events').innerHTML = d.length ? d.map((e) => `<tr><td>${fmtDate(e.at)}</td><td>${esc(e.surface)}</td><td class="mono">${esc(e.route || '')}${e.status ? ` (${e.status})` : ''}</td><td>${esc(e.message)}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">Sin errores recientes.</td></tr>';

@@ -9,7 +9,7 @@
 |---|---|
 | Servidor | **En marcha** en este PC, iniciado con `server-tools\Start-TrueGym.ps1` (proceso oculto, sin servicio ni tarea programada). |
 | Superficie local | `http://localhost:3000`, sólo en loopback. Panel en `http://localhost:3000/server`. |
-| Superficie LAN | `https://172.16.95.4:3443`. Adaptador «Ethernet» (Intel I219‑LM), subred /25, perfil de red **Privado**. Certificado emitido por la CA local de TRUE Gym (P‑256), válido hasta 2029‑03‑18. |
+| Superficie LAN | `https://192.168.1.50:3443`. Adaptador «Ethernet» (Intel I219‑LM), subred /25, perfil de red **Privado**. Certificado emitido por la CA local de TRUE Gym (P‑256), válido hasta 2029‑03‑18. |
 | Superficie remota | **Desactivada** (`REMOTE_ENABLED=false`). No se ha abierto ningún túnel. |
 | Firewall de Windows | **Sin cambios.** La regla mínima está preparada pero **no aplicada** (necesita tu autorización y permisos de administrador). Sin ella, el teléfono no podrá conectar. |
 | Inicio automático | **No activado.** El script está preparado. |

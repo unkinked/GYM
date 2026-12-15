@@ -4,15 +4,20 @@
  * - Valida el manifiesto `avatar-package.json` (zod), tipos, formatos, rutas (sin path traversal) y ejercicios del catálogo.
  * - Comprueba cada archivo: existe, SHA-256 declarado, firma del formato (GLB «glTF», MP4 «ftyp», WebM EBML, WebP «RIFF…WEBP»).
  * - Copia a backend/data/media/<tipo>/… sólo si el contenido cambió (mismo SHA-256 ⇒ no se copia ni se versiona).
+ * - MP4 con `moov` al final (Blender): se reordena a «faststart» al copiarlo, sin recodificar.
+ * - GLB: las pistas de una animación sólo pueden animar nodos de su esqueleto; avisa si usa Draco/meshopt
+ *   (la app necesita el decodificador) o si una animación incluye mallas.
  * - Registra recursos, enlaces y dependencias SIN PUBLICAR: la app no los ve hasta aprobarlos en el panel.
  * - Nunca borra archivos.
  */
-import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, closeSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, closeSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { type DB, transaction } from '../db/database.js';
 import { EXERCISES, MUSCLES, exerciseId } from '../seed/catalog.js';
 import { MOBILITY_MOVEMENTS } from '../../../shared/data/mobility-movements.js';
+import { faststartMp4 } from './mp4-faststart.js';
 import { ASSET_TYPES, FORMAT_MIME, TYPE_DIR, TYPE_FORMATS, mediaAssetId, safeMediaPath, scanMedia, sha256File, upsertAsset, upsertLicense, type AssetType } from './media.js';
 
 export const OWN_LICENSE = { code: 'TRUEGYM-OWN', name: 'Obra propia de TRUE Gym (avatar 3D, uso interno de la app)', url: null, attributionRequired: false, shareAlike: false };
@@ -96,7 +101,8 @@ export async function importAvatarPackage(db: DB, mediaDir: string, packageDir: 
   const movements = new Set((MOBILITY_MOVEMENTS as Array<{ slug: string }>).map((m) => m.slug));
   const keys = new Set(pkg.assets.map((a) => a.key));
   const licenseCodes = new Set([OWN_LICENSE.code, ...(pkg.licenses ?? []).map((l) => l.code)]);
-  const files: Array<{ a: (typeof pkg.assets)[number]; src: string; dst: string; thumbSrc: string | null; thumbDst: string | null; hash: string }> = [];
+  const files: Array<{ a: (typeof pkg.assets)[number]; src: string; dst: string; thumbSrc: string | null; thumbDst: string | null; hash: string; content: Buffer | null; outHash: string }> = [];
+  const glbInfo = new Map<string, GlbInfo>();
 
   for (const a of pkg.assets) {
     const where = `[${a.key}]`;
@@ -132,7 +138,38 @@ export async function importAvatarPackage(db: DB, mediaDir: string, packageDir: 
         if (thumbSrc && !existsSync(thumbSrc)) { errors.push(`${where} falta la miniatura ${a.thumbnail}`); thumbSrc = null; }
       }
     }
-    files.push({ a, src, dst, thumbSrc, thumbDst, hash });
+    // Preparación del contenido que se guardará en el PC
+    let content: Buffer | null = null;
+    let outHash = hash;
+    if (fmt === 'mp4') {
+      try {
+        const fs = faststartMp4(readFileSync(src));
+        if (fs.status === 'fixed') { content = fs.buffer; outHash = createHash('sha256').update(content).digest('hex'); warnings.push(`${where} MP4 sin faststart: se reordenó (moov delante) al importarlo; los fotogramas no cambian`); }
+        else if (fs.status === 'unsupported') warnings.push(`${where} MP4 sin faststart que no se pudo reordenar (${fs.reason}): la app tardará más en empezar a reproducirlo`);
+      } catch (e) { warnings.push(`${where} no se pudo analizar la estructura del MP4: ${(e as Error).message}`); }
+    }
+    if (fmt === 'glb') {
+      try {
+        const info = readGlb(src);
+        glbInfo.set(a.key, info);
+        const comp = info.extensionsUsed.filter((x) => x === 'KHR_draco_mesh_compression' || x === 'EXT_meshopt_compression');
+        if (comp.length && !(a.extra && 'compression' in a.extra)) warnings.push(`${where} usa ${comp.join(', ')}: declara extra.compression y empaqueta el decodificador en la app (sin CDN)`);
+        if (a.type === 'animation' && info.meshes > 0) warnings.push(`${where} la animación incluye ${info.meshes} malla(s): el contrato pide sólo la animación esquelética`);
+        if (a.type === 'animation' && info.animations === 0) errors.push(`${where} el GLB de animación no contiene ninguna animación`);
+        if ((a.type === 'avatar' || a.type === 'skeleton') && info.skins === 0) errors.push(`${where} el GLB no tiene skin/esqueleto`);
+      } catch (e) { errors.push(`${where} GLB ilegible: ${(e as Error).message}`); }
+    }
+    files.push({ a, src, dst, thumbSrc, thumbDst, hash, content, outHash });
+  }
+  // Las pistas de cada animación deben apuntar a nodos de su esqueleto (o del avatar que lo usa)
+  for (const f of files) {
+    if (f.a.type !== 'animation') continue;
+    const anim = glbInfo.get(f.a.key);
+    const skelKey = (f.a.dependencies ?? []).find((d) => d.role === 'skeleton')?.key;
+    const skel = skelKey ? glbInfo.get(skelKey) : undefined;
+    if (!anim || !skel) continue; // esqueleto ya importado antes: no se revalida
+    const missing = [...anim.animatedNodes].filter((n) => !skel.nodeNames.has(n));
+    if (missing.length) errors.push(`[${f.a.key}] anima nodos que no existen en ${skelKey}: ${missing.slice(0, 8).join(', ')}${missing.length > 8 ? '…' : ''}`);
   }
   // Ciclos de dependencias
   const depMap = new Map(pkg.assets.map((a) => [a.key, (a.dependencies ?? []).map((d) => d.key)]));
@@ -145,9 +182,13 @@ export async function importAvatarPackage(db: DB, mediaDir: string, packageDir: 
 
   // Copia (sin borrar nunca nada; mismo hash ⇒ no se toca)
   for (const f of files) {
-    const same = existsSync(f.dst) && statSync(f.dst).size === statSync(f.src).size && (await sha256File(f.dst)) === f.hash;
+    const same = existsSync(f.dst) && (await sha256File(f.dst)) === f.outHash;
     if (same) result.unchanged++;
-    else { mkdirSync(dirname(f.dst), { recursive: true }); copyFileSync(f.src, f.dst); result.copied++; }
+    else {
+      mkdirSync(dirname(f.dst), { recursive: true });
+      if (f.content) writeFileSync(f.dst, f.content); else copyFileSync(f.src, f.dst);
+      result.copied++;
+    }
     if (f.thumbSrc && f.thumbDst) { mkdirSync(dirname(f.thumbDst), { recursive: true }); copyFileSync(f.thumbSrc, f.thumbDst); }
   }
   transaction(db, () => {
@@ -188,6 +229,20 @@ export async function importAvatarPackage(db: DB, mediaDir: string, packageDir: 
   });
   await scanMedia(db, mediaDir);
   return result;
+}
+
+interface GlbInfo { meshes: number; skins: number; animations: number; extensionsUsed: string[]; nodeNames: Set<string>; animatedNodes: Set<string> }
+/** Lee sólo el bloque JSON de un GLB (no carga geometría). */
+function readGlb(path: string): GlbInfo {
+  const b = readFileSync(path);
+  if (b.length < 20 || b.toString('ascii', 0, 4) !== 'glTF') throw new Error('sin cabecera glTF');
+  const len = b.readUInt32LE(12);
+  if (b.toString('ascii', 16, 20) !== 'JSON' || 20 + len > b.length) throw new Error('primer bloque no es JSON');
+  const j = JSON.parse(b.toString('utf8', 20, 20 + len)) as { nodes?: Array<{ name?: string }>; meshes?: unknown[]; skins?: unknown[]; animations?: Array<{ channels: Array<{ target: { node?: number } }> }>; extensionsUsed?: string[] };
+  const nodes = j.nodes ?? [];
+  const animated = new Set<string>();
+  for (const an of j.animations ?? []) for (const c of an.channels) if (c.target.node != null) animated.add(nodes[c.target.node]?.name ?? `#${c.target.node}`);
+  return { meshes: (j.meshes ?? []).length, skins: (j.skins ?? []).length, animations: (j.animations ?? []).length, extensionsUsed: j.extensionsUsed ?? [], nodeNames: new Set(nodes.map((n, i) => n.name ?? `#${i}`)), animatedNodes: animated };
 }
 
 function existsDb(db: DB, key: string): boolean {

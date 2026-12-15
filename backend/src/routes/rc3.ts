@@ -12,7 +12,7 @@ import { buildInitialPlan, initialSummary } from '../domain/initial-sync.js';
 import { AppError, notFound } from '../lib/errors.js';
 import { ok, parse } from '../lib/http.js';
 import { nowIso, uuid } from '../lib/util.js';
-import { buildDownloadPlan, getAsset, listAssets, manifestVersion, removedSince, safeMediaPath, sendRanged, thumbMime, withDependencies, type MediaItem } from '../modules/media.js';
+import { ASSET_TYPES, buildDownloadPlan, getAsset, listAssets, manifestVersion, removedSince, safeMediaPath, sendRanged, thumbMime, withDependencies, type MediaItem } from '../modules/media.js';
 import type { ServerSurface } from '../../../shared/types.js';
 
 export const CONTRACT_VERSION = '1.2.0';
@@ -116,6 +116,9 @@ const planSchema = z.object({
   exerciseIds: z.array(z.string().uuid()).max(500).optional(),
   quality: z.enum(['sd', 'hd']).optional(),
   include: z.object({ warmups: z.boolean().optional() }).optional(),
+  // Opcional (añadido el 2026-12-15, compatible con 1.2.0): sólo estos tipos de recurso (más sus dependencias obligatorias). Una app sin motor 3D
+  // pide ['rendered_video','thumbnail'] y no descarga avatar, esqueleto ni animaciones GLB.
+  assetTypes: z.array(z.enum(ASSET_TYPES)).min(1).max(8).optional(),
   have: z.array(z.object({ id: z.string().uuid(), sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(), version: z.number().int().nullable().optional() })).max(5000).optional(),
 });
 
@@ -221,11 +224,13 @@ export function registerRc3Api(api: FastifyInstance, deps: Rc3Deps, ctxOf: (req:
     else if (b.scope === 'updated') pick = (i) => haveIds.has(String(i.id));
     else pick = () => true;
     // Lo seleccionado + sus recursos compartidos (avatar, esqueleto, equipamiento…) una sola vez
-    const { items: sel, unavailableDependencies } = withDependencies(db, items.filter(pick));
+    const types = b.assetTypes ? new Set<string>(b.assetTypes) : null;
+    const { items: sel, unavailableDependencies } = withDependencies(db, items.filter((i) => pick(i) && (!types || types.has(i.assetType))));
     const plan = buildDownloadPlan(sel, have);
     // Se recuerda qué quiere el dispositivo para no declarar la sincronización completa con archivos pendientes
     run(db, 'UPDATE devices SET media_wanted = ? WHERE id = ?', JSON.stringify(plan.items.map((i) => i.id)), req.auth!.deviceId);
-    const withVideo = new Set(items.filter((i) => i.assetType === 'rendered_video' || i.assetType === 'animation').flatMap((i) => i.exerciseIds));
+    const playable = types ? (['rendered_video', 'animation'] as const).filter((t) => types.has(t)) : ['rendered_video', 'animation'];
+    const withVideo = new Set(items.filter((i) => (playable as readonly string[]).includes(i.assetType)).flatMap((i) => i.exerciseIds));
     const missingExerciseIds = exIds ? [...exIds].filter((id) => !withVideo.has(id)) : [];
     const lanPreferred = deps.surface === 'remote';
     return ok({ scope: b.scope, ...plan, surface: deps.surface, lanPreferred, missingExerciseIds, unavailableDependencies });

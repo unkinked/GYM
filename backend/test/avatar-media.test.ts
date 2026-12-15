@@ -4,7 +4,7 @@
  * Todo en memoria y en directorios temporales: nunca toca backend/data.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { importAvatarPackage } from '../src/modules/avatar-import.js';
@@ -20,8 +20,14 @@ async function env(): Promise<Env> { const e = await setup(); closers.push(() =>
 const admin = (e: Env) => ({ host: 'localhost:3000', 'x-admin-key': adminKey(e.config), 'content-type': 'application/json' });
 
 // Archivos mínimos con la firma correcta de cada formato (contenido sintético de prueba)
-function glb(tag: string): Buffer {
-  const json = Buffer.from(JSON.stringify({ asset: { version: '2.0', generator: `test-${tag}` } }).padEnd(48, ' '));
+// GLB mínimo: esqueleto/avatar con skin; animación con pistas sobre los huesos del esqueleto (sin geometría real)
+const BONES = ['rig', 'pelvis', 'upperarm_l', 'upperarm_r'];
+function glb(tag: string, kind: 'rig' | 'anim' | 'prop' = tag.startsWith('anim') || tag === 'x' ? 'anim' : tag === 'rig' || tag === 'avatar' ? 'rig' : 'prop', animated = BONES): Buffer {
+  const nodes = kind === 'prop' ? [{ name: tag }] : (kind === 'anim' ? [...new Set([...BONES, ...animated])] : BONES).map((name) => ({ name }));
+  const doc: Record<string, unknown> = { asset: { version: '2.0', generator: `test-${tag}` }, nodes };
+  if (kind !== 'prop') doc.skins = [{ joints: BONES.map((_, i) => i) }];
+  if (kind === 'anim') doc.animations = [{ name: 'main', samplers: [], channels: animated.map((n) => ({ sampler: 0, target: { node: nodes.findIndex((x) => x.name === n), path: 'rotation' } })) }];
+  const json = Buffer.from(JSON.stringify(doc).padEnd(48, ' '));
   const h = Buffer.alloc(20);
   h.write('glTF', 0, 'ascii'); h.writeUInt32LE(2, 4); h.writeUInt32LE(20 + json.length, 8); h.writeUInt32LE(json.length, 12); h.write('JSON', 16, 'ascii');
   return Buffer.concat([h, json]);
@@ -112,7 +118,15 @@ describe('RC3 · biblioteca del avatar 3D', () => {
     const pos = (k: string) => ids.indexOf(id(k));
     expect(pos('skeleton/rig-v1')).toBeLessThan(pos('anim/curl-mancuernas'));
     expect(pos('avatar/athlete-v1')).toBeLessThan(pos('anim/press-inclinado-mancuernas'));
+    expect(pos('skeleton/rig-v1')).toBeLessThan(pos('avatar/athlete-v1')); // orden topológico: el avatar depende del esqueleto
+    expect(pos('anim/press-inclinado-mancuernas')).toBeLessThan(pos('render/press-inclinado-mancuernas/front/sd'));
     expect(plan.missingExerciseIds).toEqual([]);
+
+    // App sin motor 3D: sólo vídeo. La dependencia opcional del vídeo (su animación) no arrastra avatar ni esqueleto
+    const vplan = (await e.call('POST', '/media/download-plan', { scope: 'exercises', exerciseIds: [exerciseId('press-inclinado-mancuernas'), exerciseId('curl-mancuernas')], assetTypes: ['rendered_video'] })).body.data;
+    expect(vplan.items.map((i: { id: string }) => i.id)).toEqual([id('render/press-inclinado-mancuernas/front/sd')]);
+    expect(vplan.missingExerciseIds).toEqual([exerciseId('curl-mancuernas')]); // curl sólo tiene GLB: para esta app no tiene vídeo
+    expect((await e.call('POST', '/media/download-plan', { scope: 'exercises', exerciseIds: [], assetTypes: ['inventado'] })).status).toBe(400);
 
     // Lo ya descargado con el mismo hash no se vuelve a descargar
     const have = [{ id: id('skeleton/rig-v1'), sha256: sha(files['skeletons/truegym-rig-v1.glb']) }, { id: id('avatar/athlete-v1'), sha256: sha(files['avatars/truegym-athlete-v1.glb']) }];
@@ -189,6 +203,63 @@ describe('RC3 · biblioteca del avatar 3D', () => {
     expect(plan.missingExerciseIds.length).toBeGreaterThan(20);
   });
 
+  it('vista previa en el panel: sirve lo no publicado sólo con clave y en localhost; la app sigue sin verlo', async () => {
+    const e = await env();
+    const media = ensureMediaDirs(e.config.MEDIA_DIR);
+    const { files } = samplePackage(e);
+    await importAvatarPackage(e.db, media, join(e.tmp, 'pkg1'));
+    const vid = mediaAssetId('avatar:render/press-inclinado-mancuernas/front/sd');
+    const url = `/server/api/media/${vid}/preview`;
+    expect((await e.app.inject({ method: 'GET', url, headers: { host: 'localhost:3000' } })).statusCode).toBe(401);
+    expect((await e.app.inject({ method: 'GET', url, headers: { ...admin(e), host: 'evil.example:3000' } })).statusCode).toBe(403);
+    const v = await e.app.inject({ method: 'GET', url, headers: admin(e) });
+    expect(v.statusCode).toBe(200);
+    expect(v.headers['content-type']).toBe('video/mp4');
+    expect(v.headers['content-security-policy']).toContain('media-src blob:');
+    expect(v.rawPayload.equals(readFileSync(join(e.config.MEDIA_DIR, 'rendered/press-inclinado-mancuernas--front--sd.mp4')))).toBe(true);
+    const t = await e.app.inject({ method: 'GET', url: `${url}?thumb=1`, headers: admin(e) });
+    expect(t.statusCode).toBe(200);
+    expect(t.headers['content-type']).toBe('image/webp');
+    expect((await e.app.inject({ method: 'GET', url: `/server/api/media/${mediaAssetId('avatar:no-existe')}/preview`, headers: admin(e) })).statusCode).toBe(404);
+    // La API de la app no sirve lo no publicado
+    const pub = await e.app.inject({ method: 'GET', url: `/api/v1/media/files/${vid}`, headers: { authorization: `Bearer ${e.tokens.accessToken}` } });
+    expect(pub.statusCode).toBe(404);
+    const list = (await e.app.inject({ method: 'GET', url: '/server/api/media', headers: admin(e) })).json().data;
+    expect(list.find((x: { id: string }) => x.id === vid)).toMatchObject({ published: false, hasThumbnail: true });
+    void files;
+  });
+
+  it('reordena a faststart el MP4 de Blender (moov al final) sin tocar los fotogramas', async () => {
+    const e = await env();
+    const media = ensureMediaDirs(e.config.MEDIA_DIR);
+    // MP4 mínimo como lo escribe Blender: ftyp, mdat, moov con un stco que apunta a los datos
+    const box = (t: string, body: Buffer) => { const h = Buffer.alloc(8); h.writeUInt32BE(8 + body.length, 0); h.write(t, 4, 'latin1'); return Buffer.concat([h, body]); };
+    const ftyp = box('ftyp', Buffer.from('isom\0\0\0\x01isomavc1', 'latin1'));
+    const frame = Buffer.from('FOTOGRAMA-0001');
+    const mdat = box('mdat', frame);
+    const stco = (off: number) => { const b = Buffer.alloc(12); b.writeUInt32BE(1, 4); b.writeUInt32BE(off, 8); return box('stco', b); };
+    const moovFor = (off: number) => box('moov', box('trak', box('mdia', box('minf', box('stbl', stco(off))))));
+    const src = Buffer.concat([ftyp, mdat, moovFor(ftyp.length + 8)]);
+    const dir = join(e.tmp, 'fs');
+    writePkg(dir, { 'rendered/curl-mancuernas--front--sd.mp4': src }, { format: 'truegym-avatar-package', version: 1, packageId: 'fs', assets: [
+      { key: 'render/curl/front/sd', type: 'rendered_video', kind: 'exercise', exercise: 'curl-mancuernas', file: 'rendered/curl-mancuernas--front--sd.mp4', format: 'mp4', title: 'Curl', quality: 'sd', sha256: sha(src) }] });
+    const r = await importAvatarPackage(e.db, media, dir);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings.join(' ')).toMatch(/faststart/);
+    const out = readFileSync(join(e.config.MEDIA_DIR, 'rendered/curl-mancuernas--front--sd.mp4'));
+    expect(out.length).toBe(src.length);
+    expect(out.toString('latin1', 4, 8)).toBe('ftyp');
+    expect(out.toString('latin1', ftyp.length + 4, ftyp.length + 8)).toBe('moov');
+    const moovLen = out.readUInt32BE(ftyp.length);
+    const newOff = out.readUInt32BE(ftyp.length + moovLen - 4); // último campo del stco
+    expect(out.subarray(newOff, newOff + frame.length).equals(frame)).toBe(true);
+    // El hash registrado es el del archivo servido, y reimportar no vuelve a copiar
+    const row = e.db.prepare('SELECT sha256 FROM media_assets WHERE id = ?').get(mediaAssetId('avatar:render/curl/front/sd')) as { sha256: string };
+    expect(row.sha256).toBe(sha(out));
+    const again = await importAvatarPackage(e.db, media, dir);
+    expect(again.copied).toBe(0);
+  });
+
   it('rechaza paquetes inválidos sin registrar ni copiar nada', async () => {
     const e = await env();
     const media = ensureMediaDirs(e.config.MEDIA_DIR);
@@ -202,6 +273,10 @@ describe('RC3 · biblioteca del avatar 3D', () => {
       ['carpeta', { 'avatars/x.mp4': mp4('x') }, { ...base, assets: [{ key: 'r/x', type: 'rendered_video', kind: 'exercise', exercise: 'curl-mancuernas', file: 'avatars/x.mp4', format: 'mp4', title: 'x' }] }, /debe empezar por rendered/],
       ['dependencia', { 'animations/x.glb': glb('x') }, { ...base, assets: [{ key: 'a/x', type: 'animation', kind: 'exercise', exercise: 'curl-mancuernas', file: 'animations/x.glb', format: 'glb', title: 'x', dependencies: [{ key: 'skeleton/no-existe', role: 'skeleton' }] }] }, /dependencia desconocida/],
       ['musculo', { 'rendered/x.mp4': mp4('x') }, { ...base, assets: [{ key: 'r/x', type: 'rendered_video', kind: 'exercise', exercise: 'curl-mancuernas', file: 'rendered/x.mp4', format: 'mp4', title: 'x', muscles: { primary: ['biceps_inventado'], secondary: [] } }] }, /músculo desconocido/],
+      ['hueso ajeno', { 'skeletons/r.glb': glb('rig'), 'animations/x.glb': glb('anim-x', 'anim', ['pelvis', 'mixamorig:Hips']) }, { ...base, assets: [
+        { key: 'skeleton/r', type: 'skeleton', kind: 'shared', file: 'skeletons/r.glb', format: 'glb', title: 'r' },
+        { key: 'a/x', type: 'animation', kind: 'exercise', exercise: 'curl-mancuernas', file: 'animations/x.glb', format: 'glb', title: 'x', dependencies: [{ key: 'skeleton/r', role: 'skeleton' }] }] }, /anima nodos que no existen.*mixamorig:Hips/],
+      ['sin animación', { 'animations/x.glb': glb('prop-x', 'prop') }, { ...base, assets: [{ key: 'a/x', type: 'animation', kind: 'exercise', exercise: 'curl-mancuernas', file: 'animations/x.glb', format: 'glb', title: 'x' }] }, /no contiene ninguna animación/],
       ['licencia', { 'rendered/x.mp4': mp4('x') }, { ...base, assets: [{ key: 'r/x', type: 'rendered_video', kind: 'exercise', exercise: 'curl-mancuernas', file: 'rendered/x.mp4', format: 'mp4', title: 'x', license: 'CC-BY-4.0' }] }, /licencia/],
     ];
     for (const [name, files, manifest, re] of cases) {

@@ -123,6 +123,8 @@ const out = {
     total: rows.length, exercises: exRows.length, movements: rows.length - exRows.length,
     video_available: count('video_available'), original_animation_available: count('original_animation_available'), illustration_only: count('illustration_only'),
     pending_source: count('pending_source'), pending_review: count('pending_review'), unavailable: count('unavailable'),
+    // La app actual no tiene visor 3D: sólo el vídeo prerenderizado se puede mostrar en el teléfono
+    activeRoutineWithVideo: `${new Set(rows.filter((r) => r.category === 'principal' && r.status === 'video_available').map((r) => r.id)).size}/${new Set(rows.filter((r) => r.category === 'principal' && r.status !== 'unavailable').map((r) => r.id)).size}`,
     activeRoutineWithAvatarMedia: `${new Set(rows.filter((r) => r.category === 'principal' && (r.status === 'video_available' || r.status === 'original_animation_available')).map((r) => r.id)).size}/${new Set(rows.filter((r) => r.category === 'principal' && r.status !== 'unavailable').map((r) => r.id)).size}`,
   },
   items: rows,

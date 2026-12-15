@@ -1,0 +1,1879 @@
+{
+  "format": "truegym-avatar-production-plan",
+  "version": 1,
+  "source": {
+    "coverageGeneratedAt": "2026-12-15T19:48:08.098Z",
+    "catalog": "backend/src/seed/catalog.ts"
+  },
+  "rules": [
+    "Generado con npm run media:plan desde backend/. No editar a mano.",
+    "Músculos y equipamiento salen del catálogo; la técnica (agarre, apoyos, recorrido) está por definir y requiere revisión.",
+    "Mismo avatar, esqueleto y estilo que los pilotos (shared/AVATAR_MEDIA_CONTRACT.md). Ángulo three_quarter, 720×720, 30 fps, MP4 H.264 sin audio.",
+    "Cada paquete se valida con npm run media:validate y queda sin publicar hasta que el usuario lo apruebe en el panel.",
+    "Farmer Walk está excluido. Los 3 pilotos no están en esta lista."
+  ],
+  "pilotsDone": [
+    "press-inclinado-mancuernas",
+    "curl-mancuernas",
+    "sentadilla-barra"
+  ],
+  "pilotOnlyEquipment3D": [
+    "equipment/incline-bench-v1",
+    "equipment/squat-rack-v1"
+  ],
+  "summary": {
+    "activePrincipal": 31,
+    "remaining": 28,
+    "reuseExisting3D": 12,
+    "needNew3D": 16,
+    "phase2": 26,
+    "estimate": {
+      "basis": "medidas de los pilotos en POST_RC3_REPORT (15-12-2026)",
+      "renderSecondsPerClip": 233,
+      "renderHoursRemaining": 1.8,
+      "mp4BytesPerClip": 417248,
+      "mp4MegabytesRemaining": 11.7
+    }
+  },
+  "missingEquipment3D": [
+    {
+      "equipment": "polea",
+      "label": "Polea",
+      "exercises": 7,
+      "slugs": [
+        "aperturas-polea",
+        "curl-polea",
+        "pushdown-polea",
+        "face-pull",
+        "jalon-pecho-polea",
+        "remo-polea-baja",
+        "extension-triceps-overhead-polea"
+      ]
+    },
+    {
+      "equipment": "maquina",
+      "label": "Máquina",
+      "exercises": 6,
+      "slugs": [
+        "abduccion-maquina",
+        "aduccion-maquina",
+        "curl-femoral-acostado",
+        "elevacion-pantorrilla",
+        "extension-cuadriceps",
+        "prensa-pierna"
+      ]
+    },
+    {
+      "equipment": "barra_z",
+      "label": "Barra Z",
+      "exercises": 2,
+      "slugs": [
+        "curl-inverso-barra-z",
+        "press-frances-barra"
+      ]
+    },
+    {
+      "equipment": "peso_corporal",
+      "label": "Soporte para peso corporal (paralelas, banco… según la técnica)",
+      "exercises": 1,
+      "slugs": [
+        "fondos-triceps"
+      ]
+    }
+  ],
+  "exercises": [
+    {
+      "order": 1,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "2f252397-f08b-4e62-bb3d-f9afe11e01a9",
+      "slug": "elevaciones-laterales-mancuernas",
+      "name": "Elevaciones laterales con mancuernas",
+      "days": [
+        "Lunes",
+        "Viernes"
+      ],
+      "status": "illustration_only",
+      "muscles": {
+        "primary": [
+          "deltoide_lateral"
+        ],
+        "secondary": [],
+        "labels": {
+          "primary": "Deltoides lateral",
+          "secondary": []
+        }
+      },
+      "equipment": {
+        "catalog": "mancuernas",
+        "label": "Mancuernas",
+        "loadType": "dumbbell",
+        "entryMode": "per_hand",
+        "laterality": "bilateral",
+        "reuse3D": [
+          "equipment/dumbbell-v1"
+        ],
+        "needsNew3D": false
+      },
+      "movementPattern": "elevacion_lateral",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/elevaciones-laterales-mancuernas",
+          "file": "animations/elevaciones-laterales-mancuernas.glb"
+        },
+        "video": {
+          "key": "render/elevaciones-laterales-mancuernas/three_quarter/sd",
+          "file": "rendered/elevaciones-laterales-mancuernas--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/elevaciones-laterales-mancuernas--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1",
+          "equipment/dumbbell-v1"
+        ]
+      }
+    },
+    {
+      "order": 2,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "0da592f6-55fe-4c6c-a3ed-3b5a690dc7d2",
+      "slug": "pajaritos-mancuernas",
+      "name": "Pajaritos con mancuernas",
+      "days": [
+        "Lunes",
+        "Viernes"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "deltoide_posterior"
+        ],
+        "secondary": [
+          "romboides",
+          "trapecio"
+        ],
+        "labels": {
+          "primary": "Deltoides posterior",
+          "secondary": [
+            "Romboides",
+            "Trapecio"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "mancuernas",
+        "label": "Mancuernas",
+        "loadType": "dumbbell",
+        "entryMode": "per_hand",
+        "laterality": "bilateral",
+        "reuse3D": [
+          "equipment/dumbbell-v1"
+        ],
+        "needsNew3D": false
+      },
+      "movementPattern": "deltoide_posterior",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/pajaritos-mancuernas",
+          "file": "animations/pajaritos-mancuernas.glb"
+        },
+        "video": {
+          "key": "render/pajaritos-mancuernas/three_quarter/sd",
+          "file": "rendered/pajaritos-mancuernas--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/pajaritos-mancuernas--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1",
+          "equipment/dumbbell-v1"
+        ]
+      }
+    },
+    {
+      "order": 3,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "ec97a970-ba17-4a36-a8ec-2f8dfb343588",
+      "slug": "press-banca-barra",
+      "name": "Press de banca con barra",
+      "days": [
+        "Lunes"
+      ],
+      "status": "illustration_only",
+      "muscles": {
+        "primary": [
+          "pecho"
+        ],
+        "secondary": [
+          "deltoide_anterior",
+          "triceps"
+        ],
+        "labels": {
+          "primary": "Pecho",
+          "secondary": [
+            "Deltoides anterior",
+            "Tríceps"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "barra",
+        "label": "Barra",
+        "loadType": "barbell",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ],
+        "needsNew3D": false
+      },
+      "movementPattern": "empuje_horizontal",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/press-banca-barra",
+          "file": "animations/press-banca-barra.glb"
+        },
+        "video": {
+          "key": "render/press-banca-barra/three_quarter/sd",
+          "file": "rendered/press-banca-barra--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/press-banca-barra--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1",
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ]
+      }
+    },
+    {
+      "order": 4,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "657e65c4-2324-4630-a670-4cf332f4f1e4",
+      "slug": "press-hombro-mancuernas",
+      "name": "Press de hombro con mancuernas",
+      "days": [
+        "Lunes"
+      ],
+      "status": "illustration_only",
+      "muscles": {
+        "primary": [
+          "deltoide_anterior"
+        ],
+        "secondary": [
+          "deltoide_lateral",
+          "triceps"
+        ],
+        "labels": {
+          "primary": "Deltoides anterior",
+          "secondary": [
+            "Deltoides lateral",
+            "Tríceps"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "mancuernas",
+        "label": "Mancuernas",
+        "loadType": "dumbbell",
+        "entryMode": "per_hand",
+        "laterality": "bilateral",
+        "reuse3D": [
+          "equipment/dumbbell-v1"
+        ],
+        "needsNew3D": false
+      },
+      "movementPattern": "empuje_vertical",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/press-hombro-mancuernas",
+          "file": "animations/press-hombro-mancuernas.glb"
+        },
+        "video": {
+          "key": "render/press-hombro-mancuernas/three_quarter/sd",
+          "file": "rendered/press-hombro-mancuernas--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/press-hombro-mancuernas--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1",
+          "equipment/dumbbell-v1"
+        ]
+      }
+    },
+    {
+      "order": 5,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "57156847-2477-4d70-a5e3-bf5171b11ae9",
+      "slug": "press-inclinado-barra",
+      "name": "Press inclinado con barra",
+      "days": [
+        "Lunes"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "pecho"
+        ],
+        "secondary": [
+          "deltoide_anterior",
+          "triceps"
+        ],
+        "labels": {
+          "primary": "Pecho",
+          "secondary": [
+            "Deltoides anterior",
+            "Tríceps"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "barra",
+        "label": "Barra",
+        "loadType": "barbell",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ],
+        "needsNew3D": false
+      },
+      "movementPattern": "empuje_horizontal_inclinado",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/press-inclinado-barra",
+          "file": "animations/press-inclinado-barra.glb"
+        },
+        "video": {
+          "key": "render/press-inclinado-barra/three_quarter/sd",
+          "file": "rendered/press-inclinado-barra--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/press-inclinado-barra--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1",
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ]
+      }
+    },
+    {
+      "order": 6,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "55493769-9884-435a-9bfa-4adc96355d80",
+      "slug": "curl-martillo-mancuernas",
+      "name": "Curl martillo con mancuernas",
+      "days": [
+        "Martes"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "braquial"
+        ],
+        "secondary": [
+          "braquiorradial",
+          "biceps"
+        ],
+        "labels": {
+          "primary": "Braquial",
+          "secondary": [
+            "Braquiorradial",
+            "Bíceps"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "mancuernas",
+        "label": "Mancuernas",
+        "loadType": "dumbbell",
+        "entryMode": "per_hand",
+        "laterality": "bilateral",
+        "reuse3D": [
+          "equipment/dumbbell-v1"
+        ],
+        "needsNew3D": false
+      },
+      "movementPattern": "flexion_codo_neutra",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/curl-martillo-mancuernas",
+          "file": "animations/curl-martillo-mancuernas.glb"
+        },
+        "video": {
+          "key": "render/curl-martillo-mancuernas/three_quarter/sd",
+          "file": "rendered/curl-martillo-mancuernas--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/curl-martillo-mancuernas--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1",
+          "equipment/dumbbell-v1"
+        ]
+      }
+    },
+    {
+      "order": 7,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "a892db05-b618-4b01-a3db-045e838efe37",
+      "slug": "curl-muneca-barra",
+      "name": "Curl de muñeca con barra (palmas arriba)",
+      "days": [
+        "Martes"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "flexores_antebrazo"
+        ],
+        "secondary": [],
+        "labels": {
+          "primary": "Flexores del antebrazo",
+          "secondary": []
+        }
+      },
+      "equipment": {
+        "catalog": "barra",
+        "label": "Barra",
+        "loadType": "barbell",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ],
+        "needsNew3D": false
+      },
+      "movementPattern": "flexion_muneca",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/curl-muneca-barra",
+          "file": "animations/curl-muneca-barra.glb"
+        },
+        "video": {
+          "key": "render/curl-muneca-barra/three_quarter/sd",
+          "file": "rendered/curl-muneca-barra--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/curl-muneca-barra--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1",
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ]
+      }
+    },
+    {
+      "order": 8,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "fffb438e-afde-463b-b3db-eb24fc18b796",
+      "slug": "hip-thrust",
+      "name": "Hip thrust",
+      "days": [
+        "Miércoles"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "gluteos"
+        ],
+        "secondary": [
+          "isquiotibiales"
+        ],
+        "labels": {
+          "primary": "Glúteos",
+          "secondary": [
+            "Isquiotibiales"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "barra",
+        "label": "Barra",
+        "loadType": "barbell",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ],
+        "needsNew3D": false
+      },
+      "movementPattern": "extension_cadera",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/hip-thrust",
+          "file": "animations/hip-thrust.glb"
+        },
+        "video": {
+          "key": "render/hip-thrust/three_quarter/sd",
+          "file": "rendered/hip-thrust--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/hip-thrust--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1",
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ]
+      }
+    },
+    {
+      "order": 9,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "c909b72a-9dc0-4b35-8940-9c080b6dd0e7",
+      "slug": "peso-muerto-rumano",
+      "name": "Peso muerto rumano",
+      "days": [
+        "Miércoles"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "isquiotibiales"
+        ],
+        "secondary": [
+          "gluteos",
+          "erectores"
+        ],
+        "labels": {
+          "primary": "Isquiotibiales",
+          "secondary": [
+            "Glúteos",
+            "Erectores espinales"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "barra",
+        "label": "Barra",
+        "loadType": "barbell",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ],
+        "needsNew3D": false
+      },
+      "movementPattern": "bisagra_cadera",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/peso-muerto-rumano",
+          "file": "animations/peso-muerto-rumano.glb"
+        },
+        "video": {
+          "key": "render/peso-muerto-rumano/three_quarter/sd",
+          "file": "rendered/peso-muerto-rumano--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/peso-muerto-rumano--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1",
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ]
+      }
+    },
+    {
+      "order": 10,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "c0e83399-8bac-4f91-91c9-488000998dac",
+      "slug": "remo-barra",
+      "name": "Remo con barra",
+      "days": [
+        "Jueves"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "romboides"
+        ],
+        "secondary": [
+          "dorsal_ancho",
+          "trapecio",
+          "deltoide_posterior",
+          "erectores"
+        ],
+        "labels": {
+          "primary": "Romboides",
+          "secondary": [
+            "Dorsal ancho",
+            "Trapecio",
+            "Deltoides posterior",
+            "Erectores espinales"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "barra",
+        "label": "Barra",
+        "loadType": "barbell",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ],
+        "needsNew3D": false
+      },
+      "movementPattern": "traccion_horizontal",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/remo-barra",
+          "file": "animations/remo-barra.glb"
+        },
+        "video": {
+          "key": "render/remo-barra/three_quarter/sd",
+          "file": "rendered/remo-barra--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/remo-barra--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1",
+          "equipment/barbell-olympic-v1",
+          "equipment/plate-20kg-v1"
+        ]
+      }
+    },
+    {
+      "order": 11,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "165194f4-76d3-4aab-8c0f-e96fcfd984ec",
+      "slug": "sosten-estatico-mancuernas",
+      "name": "Sostén estático con mancuernas (agarre)",
+      "days": [
+        "Jueves"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "flexores_antebrazo"
+        ],
+        "secondary": [
+          "trapecio"
+        ],
+        "labels": {
+          "primary": "Flexores del antebrazo",
+          "secondary": [
+            "Trapecio"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "mancuernas",
+        "label": "Mancuernas",
+        "loadType": "dumbbell",
+        "entryMode": "per_hand",
+        "laterality": "bilateral",
+        "reuse3D": [
+          "equipment/dumbbell-v1"
+        ],
+        "needsNew3D": false
+      },
+      "movementPattern": "agarre_isometrico",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/sosten-estatico-mancuernas",
+          "file": "animations/sosten-estatico-mancuernas.glb"
+        },
+        "video": {
+          "key": "render/sosten-estatico-mancuernas/three_quarter/sd",
+          "file": "rendered/sosten-estatico-mancuernas--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/sosten-estatico-mancuernas--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1",
+          "equipment/dumbbell-v1"
+        ]
+      }
+    },
+    {
+      "order": 12,
+      "batch": "A · reutiliza equipo ya modelado",
+      "exerciseId": "72ec2ec1-5202-47ce-bcce-67bc1297a8b4",
+      "slug": "caminata",
+      "name": "Caminata suave",
+      "days": [
+        "Sábado"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "cardiovascular"
+        ],
+        "secondary": [],
+        "labels": {
+          "primary": "Sistema cardiovascular",
+          "secondary": []
+        }
+      },
+      "equipment": {
+        "catalog": "ninguno",
+        "label": "Ninguno",
+        "loadType": "time_distance",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": false
+      },
+      "movementPattern": "cardio",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/caminata",
+          "file": "animations/caminata.glb"
+        },
+        "video": {
+          "key": "render/caminata/three_quarter/sd",
+          "file": "rendered/caminata--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/caminata--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 13,
+      "batch": "B · necesita Polea",
+      "exerciseId": "68c00ea0-4da8-47be-a3e6-23a6f704f597",
+      "slug": "aperturas-polea",
+      "name": "Aperturas en polea",
+      "days": [
+        "Lunes",
+        "Viernes"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "pecho"
+        ],
+        "secondary": [
+          "deltoide_anterior"
+        ],
+        "labels": {
+          "primary": "Pecho",
+          "secondary": [
+            "Deltoides anterior"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "polea",
+        "label": "Polea",
+        "loadType": "cable",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "aperturas_pecho",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/aperturas-polea",
+          "file": "animations/aperturas-polea.glb"
+        },
+        "video": {
+          "key": "render/aperturas-polea/three_quarter/sd",
+          "file": "rendered/aperturas-polea--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/aperturas-polea--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 14,
+      "batch": "B · necesita Polea",
+      "exerciseId": "32a7a21d-170a-40f0-b790-c2e9cec512ab",
+      "slug": "curl-polea",
+      "name": "Curl de bíceps en polea",
+      "days": [
+        "Martes"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "biceps"
+        ],
+        "secondary": [
+          "braquial"
+        ],
+        "labels": {
+          "primary": "Bíceps",
+          "secondary": [
+            "Braquial"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "polea",
+        "label": "Polea",
+        "loadType": "cable",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "flexion_codo",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/curl-polea",
+          "file": "animations/curl-polea.glb"
+        },
+        "video": {
+          "key": "render/curl-polea/three_quarter/sd",
+          "file": "rendered/curl-polea--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/curl-polea--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 15,
+      "batch": "B · necesita Polea",
+      "exerciseId": "a226ac21-dd90-4e3c-9d85-7ad2b05d9207",
+      "slug": "pushdown-polea",
+      "name": "Push down en polea",
+      "days": [
+        "Martes",
+        "Viernes"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "triceps"
+        ],
+        "secondary": [],
+        "labels": {
+          "primary": "Tríceps",
+          "secondary": []
+        }
+      },
+      "equipment": {
+        "catalog": "polea",
+        "label": "Polea",
+        "loadType": "cable",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "extension_triceps_polea",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/pushdown-polea",
+          "file": "animations/pushdown-polea.glb"
+        },
+        "video": {
+          "key": "render/pushdown-polea/three_quarter/sd",
+          "file": "rendered/pushdown-polea--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/pushdown-polea--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 16,
+      "batch": "B · necesita Polea",
+      "exerciseId": "83a32355-965a-4785-b0a6-1812acfcb50e",
+      "slug": "face-pull",
+      "name": "Face pull",
+      "days": [
+        "Jueves"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "deltoide_posterior"
+        ],
+        "secondary": [
+          "trapecio",
+          "romboides"
+        ],
+        "labels": {
+          "primary": "Deltoides posterior",
+          "secondary": [
+            "Trapecio",
+            "Romboides"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "polea",
+        "label": "Polea",
+        "loadType": "cable",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "tiron_cara",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/face-pull",
+          "file": "animations/face-pull.glb"
+        },
+        "video": {
+          "key": "render/face-pull/three_quarter/sd",
+          "file": "rendered/face-pull--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/face-pull--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 17,
+      "batch": "B · necesita Polea",
+      "exerciseId": "a2cb53fb-3ca0-4f45-b541-7ca8b65e383b",
+      "slug": "jalon-pecho-polea",
+      "name": "Jalón al pecho en polea",
+      "days": [
+        "Jueves"
+      ],
+      "status": "illustration_only",
+      "muscles": {
+        "primary": [
+          "dorsal_ancho"
+        ],
+        "secondary": [
+          "biceps",
+          "romboides"
+        ],
+        "labels": {
+          "primary": "Dorsal ancho",
+          "secondary": [
+            "Bíceps",
+            "Romboides"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "polea",
+        "label": "Polea",
+        "loadType": "cable",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "traccion_vertical",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/jalon-pecho-polea",
+          "file": "animations/jalon-pecho-polea.glb"
+        },
+        "video": {
+          "key": "render/jalon-pecho-polea/three_quarter/sd",
+          "file": "rendered/jalon-pecho-polea--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/jalon-pecho-polea--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 18,
+      "batch": "B · necesita Polea",
+      "exerciseId": "06fb3737-4ac1-41ed-9ca6-cec86ce30b0d",
+      "slug": "remo-polea-baja",
+      "name": "Remo sentado en polea baja (agarre cerrado)",
+      "days": [
+        "Jueves"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "dorsal_ancho"
+        ],
+        "secondary": [
+          "romboides",
+          "biceps",
+          "trapecio"
+        ],
+        "labels": {
+          "primary": "Dorsal ancho",
+          "secondary": [
+            "Romboides",
+            "Bíceps",
+            "Trapecio"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "polea",
+        "label": "Polea",
+        "loadType": "cable",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "traccion_horizontal",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/remo-polea-baja",
+          "file": "animations/remo-polea-baja.glb"
+        },
+        "video": {
+          "key": "render/remo-polea-baja/three_quarter/sd",
+          "file": "rendered/remo-polea-baja--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/remo-polea-baja--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 19,
+      "batch": "B · necesita Polea",
+      "exerciseId": "f1a72a62-8517-414a-a600-a36c54c7f7d7",
+      "slug": "extension-triceps-overhead-polea",
+      "name": "Extensión de tríceps por encima de la cabeza en polea",
+      "days": [
+        "Viernes"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "triceps"
+        ],
+        "secondary": [],
+        "labels": {
+          "primary": "Tríceps",
+          "secondary": []
+        }
+      },
+      "equipment": {
+        "catalog": "polea",
+        "label": "Polea",
+        "loadType": "cable",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "extension_triceps_overhead",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/extension-triceps-overhead-polea",
+          "file": "animations/extension-triceps-overhead-polea.glb"
+        },
+        "video": {
+          "key": "render/extension-triceps-overhead-polea/three_quarter/sd",
+          "file": "rendered/extension-triceps-overhead-polea--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/extension-triceps-overhead-polea--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 20,
+      "batch": "B · necesita Máquina",
+      "exerciseId": "38933c7e-a42b-47dd-8468-7bf6b0e9705c",
+      "slug": "abduccion-maquina",
+      "name": "Abducción de cadera en máquina",
+      "days": [
+        "Miércoles"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "abductores"
+        ],
+        "secondary": [
+          "gluteos"
+        ],
+        "labels": {
+          "primary": "Abductores",
+          "secondary": [
+            "Glúteos"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "maquina",
+        "label": "Máquina",
+        "loadType": "machine_weight",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "abduccion_cadera",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/abduccion-maquina",
+          "file": "animations/abduccion-maquina.glb"
+        },
+        "video": {
+          "key": "render/abduccion-maquina/three_quarter/sd",
+          "file": "rendered/abduccion-maquina--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/abduccion-maquina--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 21,
+      "batch": "B · necesita Máquina",
+      "exerciseId": "e6b3bc05-e81d-42a9-94a6-e3688f7a5e3e",
+      "slug": "aduccion-maquina",
+      "name": "Aducción de cadera en máquina",
+      "days": [
+        "Miércoles"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "aductores"
+        ],
+        "secondary": [],
+        "labels": {
+          "primary": "Aductores",
+          "secondary": []
+        }
+      },
+      "equipment": {
+        "catalog": "maquina",
+        "label": "Máquina",
+        "loadType": "machine_weight",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "aduccion_cadera",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/aduccion-maquina",
+          "file": "animations/aduccion-maquina.glb"
+        },
+        "video": {
+          "key": "render/aduccion-maquina/three_quarter/sd",
+          "file": "rendered/aduccion-maquina--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/aduccion-maquina--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 22,
+      "batch": "B · necesita Máquina",
+      "exerciseId": "9eac98b5-5a17-47da-8c2d-e7ff2a76c94a",
+      "slug": "curl-femoral-acostado",
+      "name": "Curl femoral acostado",
+      "days": [
+        "Miércoles"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "isquiotibiales"
+        ],
+        "secondary": [],
+        "labels": {
+          "primary": "Isquiotibiales",
+          "secondary": []
+        }
+      },
+      "equipment": {
+        "catalog": "maquina",
+        "label": "Máquina",
+        "loadType": "machine_weight",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "flexion_rodilla",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/curl-femoral-acostado",
+          "file": "animations/curl-femoral-acostado.glb"
+        },
+        "video": {
+          "key": "render/curl-femoral-acostado/three_quarter/sd",
+          "file": "rendered/curl-femoral-acostado--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/curl-femoral-acostado--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 23,
+      "batch": "B · necesita Máquina",
+      "exerciseId": "1db519c0-de6f-42d6-8cb8-500303d72c37",
+      "slug": "elevacion-pantorrilla",
+      "name": "Elevación de pantorrilla",
+      "days": [
+        "Miércoles"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "pantorrillas"
+        ],
+        "secondary": [],
+        "labels": {
+          "primary": "Pantorrillas",
+          "secondary": []
+        }
+      },
+      "equipment": {
+        "catalog": "maquina",
+        "label": "Máquina",
+        "loadType": "machine_weight",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "flexion_plantar",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/elevacion-pantorrilla",
+          "file": "animations/elevacion-pantorrilla.glb"
+        },
+        "video": {
+          "key": "render/elevacion-pantorrilla/three_quarter/sd",
+          "file": "rendered/elevacion-pantorrilla--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/elevacion-pantorrilla--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 24,
+      "batch": "B · necesita Máquina",
+      "exerciseId": "87f972d0-4895-4fca-88b1-c368a5923b9f",
+      "slug": "extension-cuadriceps",
+      "name": "Extensión de cuádriceps",
+      "days": [
+        "Miércoles"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "cuadriceps"
+        ],
+        "secondary": [],
+        "labels": {
+          "primary": "Cuádriceps",
+          "secondary": []
+        }
+      },
+      "equipment": {
+        "catalog": "maquina",
+        "label": "Máquina",
+        "loadType": "machine_weight",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "extension_rodilla",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/extension-cuadriceps",
+          "file": "animations/extension-cuadriceps.glb"
+        },
+        "video": {
+          "key": "render/extension-cuadriceps/three_quarter/sd",
+          "file": "rendered/extension-cuadriceps--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/extension-cuadriceps--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 25,
+      "batch": "B · necesita Máquina",
+      "exerciseId": "e23ff908-481e-4953-8569-873a0916aced",
+      "slug": "prensa-pierna",
+      "name": "Prensa de pierna",
+      "days": [
+        "Miércoles"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "cuadriceps"
+        ],
+        "secondary": [
+          "gluteos"
+        ],
+        "labels": {
+          "primary": "Cuádriceps",
+          "secondary": [
+            "Glúteos"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "maquina",
+        "label": "Máquina",
+        "loadType": "machine_weight",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "prensa",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/prensa-pierna",
+          "file": "animations/prensa-pierna.glb"
+        },
+        "video": {
+          "key": "render/prensa-pierna/three_quarter/sd",
+          "file": "rendered/prensa-pierna--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/prensa-pierna--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 26,
+      "batch": "B · necesita Barra Z",
+      "exerciseId": "5e754c47-9a2a-47ef-98e0-1f2406b3f624",
+      "slug": "curl-inverso-barra-z",
+      "name": "Curl inverso con barra Z",
+      "days": [
+        "Martes",
+        "Jueves"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "braquiorradial"
+        ],
+        "secondary": [
+          "extensores_antebrazo",
+          "braquial"
+        ],
+        "labels": {
+          "primary": "Braquiorradial",
+          "secondary": [
+            "Extensores del antebrazo",
+            "Braquial"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "barra_z",
+        "label": "Barra Z",
+        "loadType": "barbell",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "curl_inverso",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/curl-inverso-barra-z",
+          "file": "animations/curl-inverso-barra-z.glb"
+        },
+        "video": {
+          "key": "render/curl-inverso-barra-z/three_quarter/sd",
+          "file": "rendered/curl-inverso-barra-z--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/curl-inverso-barra-z--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 27,
+      "batch": "B · necesita Barra Z",
+      "exerciseId": "5f0e3bd3-a9e3-4ce9-a41a-2e25d20a6f1c",
+      "slug": "press-frances-barra",
+      "name": "Press francés con barra",
+      "days": [
+        "Martes"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "triceps"
+        ],
+        "secondary": [],
+        "labels": {
+          "primary": "Tríceps",
+          "secondary": []
+        }
+      },
+      "equipment": {
+        "catalog": "barra_z",
+        "label": "Barra Z",
+        "loadType": "barbell",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "extension_triceps_acostado",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/press-frances-barra",
+          "file": "animations/press-frances-barra.glb"
+        },
+        "video": {
+          "key": "render/press-frances-barra/three_quarter/sd",
+          "file": "rendered/press-frances-barra--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/press-frances-barra--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    },
+    {
+      "order": 28,
+      "batch": "B · necesita Soporte para peso corporal (paralelas, banco… según la técnica)",
+      "exerciseId": "99b7eb33-852f-4a62-8031-ab5a0ca00532",
+      "slug": "fondos-triceps",
+      "name": "Fondos para tríceps",
+      "days": [
+        "Martes"
+      ],
+      "status": "pending_source",
+      "muscles": {
+        "primary": [
+          "triceps"
+        ],
+        "secondary": [
+          "pecho",
+          "deltoide_anterior"
+        ],
+        "labels": {
+          "primary": "Tríceps",
+          "secondary": [
+            "Pecho",
+            "Deltoides anterior"
+          ]
+        }
+      },
+      "equipment": {
+        "catalog": "peso_corporal",
+        "label": "Soporte para peso corporal (paralelas, banco… según la técnica)",
+        "loadType": "bodyweight",
+        "entryMode": null,
+        "laterality": "bilateral",
+        "reuse3D": [],
+        "needsNew3D": true
+      },
+      "movementPattern": "fondos",
+      "technique": {
+        "status": "por_definir",
+        "note": "El catálogo no describe agarre, apoyos ni recorrido. Definir y revisar antes de animar; no presentar como técnica certificada."
+      },
+      "deliverables": {
+        "animation": {
+          "key": "anim/fondos-triceps",
+          "file": "animations/fondos-triceps.glb"
+        },
+        "video": {
+          "key": "render/fondos-triceps/three_quarter/sd",
+          "file": "rendered/fondos-triceps--three_quarter--sd.mp4"
+        },
+        "thumbnail": {
+          "file": "thumbnails/fondos-triceps--three_quarter.webp"
+        },
+        "dependencies": [
+          "skeleton/truegym-rig-v1",
+          "avatar/athlete-v1"
+        ]
+      }
+    }
+  ],
+  "phase2": [
+    {
+      "slug": "aperturas-banda",
+      "name": "Aperturas con banda",
+      "category": "sustitucion",
+      "variantOf": "aperturas-polea",
+      "equipment": "banda"
+    },
+    {
+      "slug": "bicicleta",
+      "name": "Bicicleta suave",
+      "category": "sustitucion",
+      "variantOf": "caminata",
+      "equipment": "bicicleta"
+    },
+    {
+      "slug": "colgarse-barra",
+      "name": "Colgarse de la barra (dead hang)",
+      "category": "sustitucion",
+      "variantOf": "sosten-estatico-mancuernas",
+      "equipment": "barra_dominadas"
+    },
+    {
+      "slug": "curl-barra",
+      "name": "Curl con barra",
+      "category": "sustitucion",
+      "variantOf": "curl-polea",
+      "equipment": "barra"
+    },
+    {
+      "slug": "curl-femoral-sentado",
+      "name": "Curl femoral sentado",
+      "category": "sustitucion",
+      "variantOf": "curl-femoral-acostado",
+      "equipment": "maquina"
+    },
+    {
+      "slug": "curl-inverso-polea",
+      "name": "Curl inverso en polea",
+      "category": "sustitucion",
+      "variantOf": "curl-inverso-barra-z",
+      "equipment": "polea"
+    },
+    {
+      "slug": "curl-martillo-cruzado",
+      "name": "Curl martillo cruzado",
+      "category": "sustitucion",
+      "variantOf": "curl-martillo-mancuernas",
+      "equipment": "mancuernas"
+    },
+    {
+      "slug": "curl-martillo-cuerda",
+      "name": "Curl martillo en polea con cuerda",
+      "category": "sustitucion",
+      "variantOf": "curl-martillo-mancuernas",
+      "equipment": "polea"
+    },
+    {
+      "slug": "curl-muneca-mancuerna",
+      "name": "Curl de muñeca con mancuerna",
+      "category": "sustitucion",
+      "variantOf": "curl-muneca-barra",
+      "equipment": "mancuernas"
+    },
+    {
+      "slug": "elevaciones-laterales-polea",
+      "name": "Elevación lateral en polea",
+      "category": "sustitucion",
+      "variantOf": "elevaciones-laterales-mancuernas",
+      "equipment": "polea"
+    },
+    {
+      "slug": "extension-triceps-overhead-mancuerna",
+      "name": "Extensión de tríceps por encima de la cabeza con mancuerna",
+      "category": "sustitucion",
+      "variantOf": "extension-triceps-overhead-polea",
+      "equipment": "mancuernas"
+    },
+    {
+      "slug": "fondos-asistidos",
+      "name": "Fondos asistidos en máquina",
+      "category": "variante",
+      "variantOf": "fondos-triceps",
+      "equipment": "maquina_asistida"
+    },
+    {
+      "slug": "fondos-lastre",
+      "name": "Fondos con lastre",
+      "category": "variante",
+      "variantOf": "fondos-triceps",
+      "equipment": "peso_corporal"
+    },
+    {
+      "slug": "jalon-agarre-cerrado",
+      "name": "Jalón con agarre cerrado",
+      "category": "sustitucion",
+      "variantOf": "jalon-pecho-polea",
+      "equipment": "polea"
+    },
+    {
+      "slug": "peck-deck",
+      "name": "Mariposa (peck deck)",
+      "category": "sustitucion",
+      "variantOf": "aperturas-polea",
+      "equipment": "maquina"
+    },
+    {
+      "slug": "posterior-maquina",
+      "name": "Vuelos posteriores en máquina",
+      "category": "sustitucion",
+      "variantOf": "pajaritos-mancuernas",
+      "equipment": "maquina"
+    },
+    {
+      "slug": "press-banca-mancuernas",
+      "name": "Press de banca con mancuernas",
+      "category": "sustitucion",
+      "variantOf": "press-banca-barra",
+      "equipment": "mancuernas"
+    },
+    {
+      "slug": "press-frances-mancuernas",
+      "name": "Press francés con mancuernas",
+      "category": "sustitucion",
+      "variantOf": "press-frances-barra",
+      "equipment": "mancuernas"
+    },
+    {
+      "slug": "press-hombro-maquina",
+      "name": "Press de hombro en máquina",
+      "category": "sustitucion",
+      "variantOf": "press-hombro-mancuernas",
+      "equipment": "maquina"
+    },
+    {
+      "slug": "press-inclinado-smith",
+      "name": "Press inclinado en máquina Smith",
+      "category": "variante",
+      "variantOf": "press-inclinado-barra",
+      "equipment": "maquina_smith"
+    },
+    {
+      "slug": "press-militar-barra",
+      "name": "Press militar con barra",
+      "category": "sustitucion",
+      "variantOf": "press-hombro-mancuernas",
+      "equipment": "barra"
+    },
+    {
+      "slug": "remo-alto-polea",
+      "name": "Remo alto en polea",
+      "category": "sustitucion",
+      "variantOf": "face-pull",
+      "equipment": "polea"
+    },
+    {
+      "slug": "remo-mancuerna",
+      "name": "Remo con mancuerna",
+      "category": "sustitucion",
+      "variantOf": "remo-polea-baja",
+      "equipment": "mancuernas"
+    },
+    {
+      "slug": "remo-maquina",
+      "name": "Remo en máquina",
+      "category": "sustitucion",
+      "variantOf": "remo-polea-baja",
+      "equipment": "maquina"
+    },
+    {
+      "slug": "remo-polea-agarre-recto",
+      "name": "Remo sentado en polea con barra recta",
+      "category": "variante",
+      "variantOf": "remo-polea-baja",
+      "equipment": "polea"
+    },
+    {
+      "slug": "sentadilla-smith",
+      "name": "Sentadilla en máquina Smith",
+      "category": "variante",
+      "variantOf": "sentadilla-barra",
+      "equipment": "maquina_smith"
+    }
+  ],
+  "problems": []
+}

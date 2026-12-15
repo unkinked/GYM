@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T20:14:42.422Z",
+  "generatedAt": "2026-12-15T19:48:08.098Z",
   "contract": "RC3 1.2.0",
   "rules": [
     "Todas las demostraciones son del avatar anatómico 3D propio de TRUE Gym. No se usan vídeos de personas reales.",
@@ -19,6 +19,7 @@
     "pending_source": 84,
     "pending_review": 0,
     "unavailable": 1,
+    "activeRoutineWithVideo": "0/31",
     "activeRoutineWithAvatarMedia": "0/31"
   },
   "items": [

@@ -88,7 +88,9 @@ npm run dev            # modo desarrollo con recarga
 npm test               # pruebas
 npm run typecheck
 npm run pair           # código de vinculación manual (mejor: QR desde el panel /server)
-npm run media:import -- <paquete> [--dry-run]   # importar un paquete del avatar 3D (queda sin publicar hasta revisarlo en el panel)
+npm run media:plan                              # regenerar shared/AVATAR_PRODUCTION_PLAN.json (qué animar, en qué orden, con músculos y equipo del catálogo)
+npm run media:validate -- <paquete>            # validar un paquete en una base temporal en memoria (no toca backend/data)
+npm run media:import -- <paquete> [--dry-run]   # importar un paquete del avatar 3D: valida, copia de seguridad verificada y registro sin publicar; revisar con «Ver» en el panel
 npm run media:coverage # regenera shared/RC3_MEDIA_COVERAGE.json (sólo lectura)
 npm run import:routine # plantilla de rutina personal (después de vincular)
 npm run import:hevy -- "$HOME\Downloads\workout_data.csv" "$HOME\Downloads\measurement_data.csv"           # vista previa

@@ -31,7 +31,7 @@ powershell -ExecutionPolicy Bypass -File "C:\TRUE\server-tools\Start-TrueGym.ps1
 |---|---|
 | Panel (sólo este PC) | `http://localhost:3000/server` |
 | API local | `http://localhost:3000/api/v1` |
-| API para el teléfono (LAN) | `https://<IP-del-PC>:3443/api/v1` — la IP se detecta sola. Hoy: adaptador «Ethernet», `172.16.95.4/25`, perfil Privado. |
+| API para el teléfono (LAN) | `https://<IP-del-PC>:3443/api/v1` — la IP se detecta sola. Hoy: adaptador «Ethernet», `192.168.1.50/25`, perfil Privado. |
 
 Si cambias de red, la IP cambia. Al reiniciar, el servidor regenera el certificado con la IP nueva; la CA y la vinculación se mantienen. Después genera un QR nuevo para que el teléfono conozca la nueva dirección.
 

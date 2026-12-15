@@ -1,5 +1,13 @@
 # Cambios del contrato
 
+## v1.2.0 · adición del 2026-12-15 (compatible, el servidor sigue anunciando 1.2.0)
+- **Rotación aplicada a la sesión:** `POST /workouts/start` con `routineDayId` usa el plan de rotación aplicado y vigente: `rotated` registra el ejercicio del plan; `combined`, los dos ejercicios con el mismo `routineExerciseId`; `excluded` no se programa. `applyRotation: false` inicia la rutina original. Sin plan aplicado, nada cambia.
+- `workoutFull` añade a cada ejercicio rotado `rotation { planId, week, kind, originalExerciseId, plannedSets, reason }`. Es sólo de lectura y no se sincroniza.
+- `GET /rotations/current` calcula la semana con la **fecha local del usuario** (antes, UTC: el domingo por la noche saltaba de semana) y acepta `?date=YYYY-MM-DD`; `meta.date` indica la fecha usada.
+- `POST /media/download-plan` acepta `assetTypes` opcional. Sin él, nada cambia.
+- El plan sólo sigue dependencias obligatorias y las ordena topológicamente (antes, la dependencia opcional de un vídeo arrastraba el avatar 3D).
+- Importador del avatar: faststart automático de MP4, validación estructural de GLB (animaciones, skin, huesos del esqueleto) y comando `npm run media:validate`.
+
 ## v1.2.0 — 2026-12-14 (RC3: servidor real en el PC, compatible con 1.1.0)
 Todo es aditivo: no se elimina ni se renombra nada. `/api/v1` y los `exerciseId` no cambian. Detalle, formato exacto del QR, flujo de primera instalación y estrategia de firma en `RC3_CONTRACT.md`.
 

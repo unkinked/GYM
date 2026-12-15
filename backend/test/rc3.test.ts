@@ -138,7 +138,7 @@ describe('RC3 · superficies LAN y remota', () => {
     expect((await lan.app.inject({ method: 'GET', url: '/server', remoteAddress: '192.168.1.55', headers: { host: 'localhost' } })).statusCode).toBe(404);
     expect((await lan.app.inject({ method: 'GET', url: '/docs', remoteAddress: '192.168.1.55' })).statusCode).toBe(404);
     expect(inSubnet('::ffff:192.168.1.9', { address: '192.168.1.20', prefixLength: 24 } as never)).toBe(true);
-    expect(inSubnet('172.16.95.130', { address: '172.16.95.4', prefixLength: 25 } as never)).toBe(false);
+    expect(inSubnet('192.168.1.130', { address: '192.168.1.50', prefixLength: 25 } as never)).toBe(false);
   });
 
   it('Remota: sin vinculación, sin panel y sin vídeos por defecto', async () => {

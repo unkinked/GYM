@@ -49,7 +49,7 @@ Formato de huella: hexadecimal en mayúsculas separado por `:` (el que muestra `
 El QR es **texto JSON UTF‑8 compacto**, versión 1:
 
 ```json
-{"t":"truegym-pair","v":1,"serverId":"6f1c…-uuid","name":"TRUE Gym (DESKTOP-AKOIMDA)","urls":{"lan":"https://172.16.95.4:3443/api/v1","local":null,"remote":null},"code":"K7QF-2M9X","exp":"2026-12-14T20:05:00.000Z","tls":{"caSha256":"AB:CD:…","certSha256":"12:34:…"}}
+{"t":"truegym-pair","v":1,"serverId":"6f1c…-uuid","name":"TRUE Gym (MI-PC)","urls":{"lan":"https://192.168.1.50:3443/api/v1","local":null,"remote":null},"code":"K7QF-2M9X","exp":"2026-12-14T20:05:00.000Z","tls":{"caSha256":"AB:CD:…","certSha256":"12:34:…"}}
 ```
 
 | Campo | Tipo | Notas |
@@ -89,7 +89,7 @@ El QR **nunca** contiene contraseñas, JWT, refresh tokens, claves privadas ni c
 ### 2.4 `GET /api/v1/server/info` (público, sin datos personales)
 
 ```json
-{ "data": { "serverId": "…", "name": "TRUE Gym (DESKTOP-AKOIMDA)", "apiVersion": "v1", "version": "1.2.0", "contractVersion": "1.2.0",
+{ "data": { "serverId": "…", "name": "TRUE Gym (MI-PC)", "apiVersion": "v1", "version": "1.2.0", "contractVersion": "1.2.0",
   "surface": "lan", "tls": { "caSha256": "…", "certSha256": "…", "validTo": "…" }, "pairingRequired": true,
   "features": { "media": true, "initialSync": true, "remote": false }, "serverTime": "…" } }
 ```
@@ -279,13 +279,15 @@ Los archivos están en `backend/data/media/{avatars,skeletons,animations,equipme
 - `updated`: sólo lo que cambió.
 - `all`.
 
+`assetTypes` (opcional, añadido el 2026-12-15): limita el plan a esos tipos más sus dependencias **obligatorias**. Una app sin visor 3D envía `"assetTypes": ["rendered_video", "thumbnail"]` y no descarga avatar, esqueleto ni GLB. Sin `assetTypes` el plan es el de siempre.
+
 **Respuesta:** `{ items: [{ id, action: "download"|"update"|"keep", assetType, url, sha256, sizeBytes, version, reason }], counts, totalBytes, downloadBytes, surface, lanPreferred, missingExerciseIds, unavailableDependencies }`.
 
 **Reglas:**
 
 - Un archivo con el mismo `sha256` es siempre `keep`: nunca se vuelve a descargar.
-- **Dependencias compartidas:** el plan añade una sola vez, y antes de lo que las usa, el avatar, el esqueleto, el equipamiento y las texturas de las animaciones seleccionadas. `unavailableDependencies` lista las obligatorias aún no publicadas: en ese caso la app no ofrece la animación 3D, pero sí el vídeo prerenderizado si existe.
-- `missingExerciseIds`: ejercicios del ámbito sin vídeo ni animación del avatar publicados.
+- **Dependencias compartidas:** el plan sigue sólo las dependencias con `required: true` (la opcional `rendered_from` de un vídeo no arrastra su animación) y las ordena topológicamente: esqueleto → avatar → equipamiento → animación → vídeo. Añade una sola vez, y antes de lo que las usa, el avatar, el esqueleto, el equipamiento y las texturas de las animaciones seleccionadas. `unavailableDependencies` lista las obligatorias aún no publicadas: en ese caso la app no ofrece la animación 3D, pero sí el vídeo prerenderizado si existe.
+- `missingExerciseIds`: ejercicios del ámbito sin vídeo ni animación del avatar publicados. Con `assetTypes`, sólo cuentan los tipos pedidos: si se pide `rendered_video`, un ejercicio con GLB pero sin MP4 aparece aquí.
 - **Reanudar:** la app pide `Range: bytes=<recibidos>-` con `If-Range: "<sha256>"`. Si el archivo cambió, el servidor responde `200` completo.
 - **Integridad:** la app calcula el SHA‑256 del archivo completo. Si no coincide, lo descarta y lo reintenta una vez.
 - **Preferir LAN:** si la petición llega por `remote` y `REMOTE_MEDIA=false`, el plan marca `lanPreferred: true` y `/media/files` responde `403 MEDIA_LAN_ONLY`.

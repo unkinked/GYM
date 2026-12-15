@@ -165,6 +165,12 @@ El importador:
 - **nunca borra** archivos;
 - registra los recursos como `reviewStatus: technical_ok` y **sin publicar**.
 
+### 7.1 Comprobaciones automáticas añadidas el 2026-12-15
+
+- **MP4 sin `+faststart`** (Blender deja `moov` al final): el importador lo reordena al copiarlo, sin recodificar, y lo avisa. El SHA‑256 publicado es el del archivo servido, no el del paquete.
+- **GLB:** una animación debe contener al menos una animación y sus pistas sólo pueden apuntar a nodos de su esqueleto (error si no). Avatar y esqueleto deben tener `skin`. Aviso si una animación incluye mallas, o si se usa Draco/meshopt sin `extra.compression`.
+- **Validar sin tocar el PC:** desde `backend`, `npm run media:validate -- "RUTA_DEL_PAQUETE"` importa en una base temporal en memoria, publica allí y muestra el manifiesto y los planes de descarga (completo 3D y sólo vídeo) de los pilotos. No escribe en `backend/data`.
+
 ## 8. Revisión y publicación
 
 | Estado | Significado | ¿Visible en la app? |
@@ -175,6 +181,10 @@ El importador:
 
 La publicación se hace en `http://localhost:3000/server` → Biblioteca multimedia → «Aprobar y publicar», o con `POST /server/api/media/{id}/review` (sólo en local, con clave de administración). No se publica lo pendiente ni lo rechazado. Retirar un recurso lo envía en `removed` del manifiesto incremental.
 
+El botón **«Ver»** del panel reproduce el MP4 (en bucle, con velocidad de 0,25×, 0,5× o 1×) o muestra la miniatura antes de aprobar. Usa `GET /server/api/media/{id}/preview[?thumb=1]`, que sólo responde en localhost, con la clave de administración, e incluye lo no publicado. La API de la app sigue sin servir nada que no esté publicado.
+
+`npm run media:import` sin `--dry-run` valida primero el paquete entero y, sólo si no hay errores, crea y verifica una copia de seguridad de la base (`…-pre-importacion-avatar`) antes de escribir. Si la copia no se verifica, no importa.
+
 ## 9. Distribución a Android (API `/api/v1/media/*`, contrato 1.2.0)
 
 - **`GET /media/manifest`** devuelve sólo lo **disponible y publicado**. Campos nuevos de cada `MediaItem`:
@@ -183,6 +193,8 @@ La publicación se hace en `http://localhost:3000/server` → Biblioteca multime
   - `avatarAssetId`, `skeletonAssetId`, `dependencies[]` y `published`.
 - **`POST /media/download-plan`:**
   - añade las **dependencias compartidas** (avatar, esqueleto, equipamiento…) **una sola vez** y **antes** de lo que las usa;
+  - sólo sigue dependencias `required: true` y en orden topológico (esqueleto → avatar → equipamiento → animación → vídeo);
+  - `assetTypes` opcional: una app sin visor 3D pide `["rendered_video","thumbnail"]` y no baja el avatar (≈10 MB en el piloto);
   - lo que el teléfono ya tiene con el mismo SHA‑256 queda en `keep`;
   - `unavailableDependencies` lista las dependencias obligatorias aún no publicadas: la app no debe ofrecer la animación 3D si falta alguna, aunque sí el vídeo prerenderizado.
 - **`GET /media/files/{id}`:** Range/206, `ETag` = SHA‑256, `If-Range` y `X-Content-SHA256`. Content-Type según el formato (`model/gltf-binary`, `video/mp4`…).

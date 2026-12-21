@@ -1,5 +1,11 @@
 # Cambios del contrato
 
+## RC6 · TRUE Coach · 2026-12-21 (compatible, aditivo)
+- Lógica pura en `shared/logic/progression.ts`: `planNextSession` (próxima sesión equivalente) y `suggestNextSet` (próxima serie), `COACH_RULES_VERSION = 2`, códigos `CoachCode`, `observedEffort`, `dedupeHistory`, `localExplanation`. `suggestProgression` (v1) no cambia.
+- `ProgressionSet` admite `id?` (deduplicación) y `effortSource?` (`'prefilled'` no cuenta como esfuerzo observado).
+- Rutas autenticadas: `POST /coach/next-session`, `POST /coach/next-set`, `GET /coach/ai/status`, `PUT /coach/ai/consent`, `POST /coach/ai/explain`. Ninguna modifica datos; el panel no tiene rutas del coach.
+- IA (Groq) opcional y desactivada por defecto. Detalle y garantías en `docs/backend/RC6_COACH.md`.
+
 ## v1.2.0 · adición del 2026-12-15 (compatible, el servidor sigue anunciando 1.2.0)
 - **Rotación aplicada a la sesión:** `POST /workouts/start` con `routineDayId` usa el plan de rotación aplicado y vigente: `rotated` registra el ejercicio del plan; `combined`, los dos ejercicios con el mismo `routineExerciseId`; `excluded` no se programa. `applyRotation: false` inicia la rutina original. Sin plan aplicado, nada cambia.
 - `workoutFull` añade a cada ejercicio rotado `rotation { planId, week, kind, originalExerciseId, plannedSets, reason }`. Es sólo de lectura y no se sincroniza.

@@ -15,7 +15,7 @@ import { type Ctx, create, findById, list, listQuerySchema, mustSpec, softDelete
 import { AppError, badRequest, notFound } from './lib/errors.js';
 import { ok, parse } from './lib/http.js';
 import { normalizeText, nowIso } from './lib/util.js';
-import { authenticate, authRoutes } from './modules/auth.js';
+import { authenticate, authRoutes, hasRemoteInvite } from './modules/auth.js';
 import { seedCatalog } from './seed/catalog.js';
 import * as svc from './domain/services.js';
 import * as hevy from './domain/hevy/importer.js';
@@ -26,6 +26,8 @@ import { appliedPlanFor, localDate } from './domain/rotation-apply.js';
 import { backupBeforeMigrations, startBackupScheduler } from './modules/backup.js';
 import { registerRelease1, imageKind, MAX_IMAGE_BYTES } from './routes/release1.js';
 import { registerRc3Api, syncCompleteness } from './routes/rc3.js';
+import { registerCoachApi } from './routes/coach.js';
+import { coachAiFromConfig, type CoachAiProvider } from './modules/coach-ai.js';
 import { registerServerPanel, type SurfaceState } from './routes/panel.js';
 import { recordEvent } from './modules/events.js';
 import { type LanAddress, inSubnet, loadIdentity, publicTls, serverName } from './modules/server-host.js';
@@ -57,6 +59,8 @@ export interface BuildOptions {
   /** TLS para la superficie LAN. */
   https?: { key: Buffer; cert: Buffer };
   server?: ServerContext;
+  /** RC6: proveedor de IA del coach (pruebas: simulado; null = ninguno). Por defecto, Groq si hay clave. */
+  coachAiProvider?: CoachAiProvider | null;
 }
 
 export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyInstance; db: DB; config: Config }> {
@@ -72,6 +76,8 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
   const surface: ServerSurface = opts.surface ?? 'local';
   const identity = loadIdentity(config);
   const sName = serverName(config);
+  /** Una sola instancia por superficie; el consentimiento se guarda en SERVER_DATA_DIR/coach-ai.json. */
+  const coachAi = coachAiFromConfig(config, opts.coachAiProvider);
   ensureMediaDirs(config.MEDIA_DIR);
   const serverCtx: ServerContext = opts.server ?? { startedAt: nowIso(), lan: () => null, surfaces: () => [{ surface, url: `http://localhost:${config.PORT}`, listening: true, tls: false }] };
   const tlsInfo = () => publicTls(config);
@@ -100,7 +106,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
       if (path === '/server' || path.startsWith('/server/') || path.startsWith('/docs')) throw notFound();
     }
     if (surface === 'remote') {
-      if (path === '/api/v1/auth/pair') throw new AppError(403, 'FORBIDDEN', 'La vinculación sólo se hace en la red de casa');
+      if (path === '/api/v1/auth/pair' && !hasRemoteInvite(db)) throw new AppError(403, 'FORBIDDEN', 'Genera un QR remoto desde el panel del PC.');
       if ((path.startsWith('/api/v1/media/files') || path.startsWith('/api/v1/media/thumbnails')) && config.REMOTE_MEDIA !== 'true') {
         throw new AppError(403, 'MEDIA_LAN_ONLY', 'Los vídeos sólo se descargan en la red de casa (REMOTE_MEDIA=false)');
       }
@@ -173,8 +179,9 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
 
     api.get('/health', async () => ok({ status: 'ok', version: VERSION, apiVersion: 'v1', serverTime: nowIso(), timezone: config.DEFAULT_TIMEZONE, dbSchemaVersion: schemaVersion(db), publicUrl: config.PUBLIC_URL || null }));
 
-    authRoutes(api, db, config);
+    authRoutes(api, db, config, surface === 'remote');
     registerRc3Api(api, { db, config, version: VERSION, surface, serverId: identity.serverId, serverName: sName, tls: tlsInfo }, ctxOf);
+    registerCoachApi(api, coachAi, ctxOf);
 
     api.get('/credits', async () => ok([
       { name: 'RepDB exercise dataset', text: 'Exercise data by RepDB (repdb.co)', url: 'https://repdb.co', license: 'RepDB Free Tier License v1.0 (sin redistribución del dataset)', active: Boolean(get(db, "SELECT 1 FROM exercises WHERE source = 'repdb' LIMIT 1")) },

@@ -14,6 +14,7 @@ import { MuscleRegion } from './MuscleRegion';
 
 export interface AnatomyViewerProps {
   /** Slugs de músculos primarios (admiten formato Claude o semilla). */
+  loadPalette?: boolean;
   primarySlugs?: string[];
   /** Slugs de músculos secundarios. */
   secondarySlugs?: string[];
@@ -42,6 +43,7 @@ export interface AnatomyViewerProps {
 }
 
 export const AnatomyViewer: React.FC<AnatomyViewerProps> = ({
+  loadPalette,
   primarySlugs = [],
   secondarySlugs = [],
   stabilizerSlugs = [],
@@ -173,7 +175,7 @@ export const AnatomyViewer: React.FC<AnatomyViewerProps> = ({
             className="h-full w-full object-contain select-none pointer-events-none"
           />
 
-          <MuscleHighlight
+          <MuscleHighlight loadPalette={loadPalette}
             orientation={orientation}
             primaryRegions={primaryRegions}
             secondaryRegions={secondaryRegions}

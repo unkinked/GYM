@@ -117,14 +117,28 @@ export function authenticate(db: DB, cfg: Config, req: FastifyRequest): AuthInfo
   return { userId: String(p.sub), deviceId: String(p.did) };
 }
 
-export function authRoutes(app: FastifyInstance, db: DB, cfg: Config): void {
+const remoteInvite = new WeakMap<DB, {hash:string; until:number}>();
+
+export function authorizeRemoteQr(db: DB, code: string) {
+  remoteInvite.set(db, { hash: sha256(normalizeCode(code)), until: Date.now() + 120000 });
+}
+
+export function hasRemoteInvite(db: DB) {
+  return (remoteInvite.get(db)?.until ?? 0) > Date.now();
+}
+
+export function authRoutes(app: FastifyInstance, db: DB, cfg: Config, remote = false): void {
   const pairSchema = z.object({ pairingCode: z.string().min(4).max(20), deviceId: z.string().uuid(), deviceName: z.string().min(1).max(100), platform: z.string().max(30).default('android') });
   app.post('/auth/pair', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const body = parse(pairSchema, req.body);
+    if (remote && (!hasRemoteInvite(db) || remoteInvite.get(db)?.hash !== sha256(normalizeCode(body.pairingCode)))) {
+      throw new AppError(403, 'FORBIDDEN', 'Genera un QR remoto desde el panel del PC.');
+    }
     const result = transaction(db, () => {
       const code = get(db, 'SELECT * FROM pairing_codes WHERE code_hash = ?', sha256(normalizeCode(body.pairingCode)));
       if (!code || code.used_at || String(code.expires_at) <= nowIso()) return { failed: true as const };
       run(db, 'UPDATE pairing_codes SET used_at = ?, used_by_device_id = ? WHERE code_hash = ?', nowIso(), body.deviceId, code.code_hash);
+      if (remote) remoteInvite.delete(db);
       const via = code.method ? String(code.method) : 'cli';
       let user = get(db, 'SELECT id FROM users ORDER BY created_at LIMIT 1');
       if (!user) {

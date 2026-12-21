@@ -25,6 +25,23 @@ async function env(): Promise<Env> {
 }
 const admin = (e: Env) => ({ host: 'localhost:3000', 'x-admin-key': adminKey(e.config) });
 
+it('acepta sólo el QR remoto autorizado por el panel una vez', async () => {
+  const e = await env();
+  e.config.REMOTE_ENABLED = 'true';
+  e.config.PUBLIC_URL = 'https://test.ngrok-free.app';
+  const remote = await buildApp({ config:e.config, db:e.db, surface:'remote', logger:false, startBackgroundJobs:false });
+  closers.push(() => remote.app.close());
+  const invite = async (method:string) => (await e.app.inject({method:'POST',url:'/server/api/pairing',headers:admin(e),payload:{method}})).json().data;
+  const local = await invite('qr');
+  const qr = await invite('remote');
+  expect(qr.qrPayload.urls.lan).toBeNull();
+  expect(qr.qrPayload.urls.remote).toBe(e.config.PUBLIC_URL+'/api/v1');
+  const pair = (pairingCode:string) => remote.app.inject({method:'POST',url:'/api/v1/auth/pair',payload:{pairingCode,deviceId:randomUUID(),deviceName:'Android'}});
+  expect((await pair(local.code)).statusCode).toBe(403);
+  expect((await pair(qr.code)).statusCode).toBeLessThan(300);
+  expect((await pair(qr.code)).statusCode).toBe(403);
+});
+
 async function addVideo(e: Env, slug: string, bytes = 5000, key = `test:${slug}`) {
   const rel = `exercises/${slug}.webm`;
   mkdirSync(join(e.config.MEDIA_DIR, 'exercises'), { recursive: true });

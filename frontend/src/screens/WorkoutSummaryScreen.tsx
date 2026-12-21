@@ -1,3 +1,4 @@
+import { CoachReport } from '@/components/TrueCoach';
 import React, { useEffect, useState } from 'react';
 import {
   Award,
@@ -378,6 +379,8 @@ export const WorkoutSummaryScreen: React.FC<WorkoutSummaryScreenProps> = ({ work
           ))}
         </Card>
       )}
+
+      {full && <CoachReport full={full} names={exMap} />}
 
       {/* Exportar / Compartir tarjeta gráfica (acción explícita, sin datos personales) */}
       <Card className="space-y-2.5">

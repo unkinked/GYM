@@ -127,7 +127,7 @@ export function registerRc3Api(api: FastifyInstance, deps: Rc3Deps, ctxOf: (req:
 
   // --- Servidor (público: sin datos personales)
   api.get('/server/info', async () => {
-    const t = deps.tls();
+    const t = deps.surface === 'remote' ? null : deps.tls();
     return ok({
       serverId: deps.serverId, name: deps.serverName, apiVersion: 'v1', version: deps.version, contractVersion: CONTRACT_VERSION, surface: deps.surface,
       tls: t ? { caSha256: t.caSha256, certSha256: t.certSha256, validTo: t.validTo } : null, pairingRequired: true,

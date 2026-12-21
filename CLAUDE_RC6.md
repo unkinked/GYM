@@ -1,0 +1,8 @@
+# RC6 · Claude · TRUE Coach
+
+Trabaja en backend y shared. Codex lleva frontend, integración y Android. Lee AGENTS.md y respeta los cambios locales de emparejamiento remoto. No reinicies el servidor real ni cambies .env. Usa SQLite temporal.
+
+1. Amplía shared/logic/progression.ts con funciones puras para sugerir la próxima serie y el inicio de la próxima sesión equivalente. Documenta tipos y ejemplos. Reutiliza escala real, máquina, variante, día ligero, etapa y unidades originales. Nunca apliques sugerencias automáticamente. Separa esfuerzo observado y objetivo. Sin RIR fiable, evita subidas. Explica incertidumbre, intentos fallidos y molestias.
+2. Recibe carga reciente por músculo como contexto opcional, separada de fatiga declarada. Consulta frontend/src/services/recentTraining.ts. No conviertas horas o carga estimada en medición física ni en motivo único de subida. Preserva valores ausentes en recoveryLogs y verifica sincronización.
+3. Prepara un adaptador opcional Groq en servidor para explicar reglas calculadas y proponer ajustes de preferencias en español. Desactivado por defecto. Solo tras consentimiento, clave en entorno del servidor, límites, timeout, validación estricta y respuesta local si falla. No envíes historial, identificadores, notas, molestias ni medidas. Solo códigos de reglas y opciones permitidas. Nunca ejecutes reglas generadas ni aceptes cambios sin confirmación. Usa autenticación existente. Mantén privado el panel 3000.
+4. Prueba con proveedor simulado, sin llamadas externas. Incluye cuota agotada, respuestas inválidas, kg/lb, saltos de carga y duplicados. Entrega contrato, rutas, pruebas y pendientes en docs/backend/RC6_COACH.md. No publiques ni modifiques frontend.

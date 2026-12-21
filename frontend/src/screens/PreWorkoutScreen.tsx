@@ -1,3 +1,5 @@
+import { AnatomyViewer } from '@/components/anatomy/AnatomyViewer';
+import { loadRecentTraining, type recentLoad } from '@/services/recentTraining';
 import React, { useState } from 'react';
 import {
   AlertTriangle,
@@ -37,23 +39,33 @@ export const PreWorkoutScreen: React.FC<PreWorkoutScreenProps> = ({ draft }) => 
 
   const [preset, setPreset] = useState<WarmupPreset>(settings.defaultWarmupPreset ?? 'normal');
   const [customMinutes, setCustomMinutes] = useState('6');
-  const [energy, setEnergy] = useState<number>(7);
-  const [fatigue, setFatigue] = useState<number>(4);
+  const [feeling, setFeeling] = useState<number | null>(null);
+  const [sleep, setSleep] = useState('');
+  const [recent, setRecent] = useState<ReturnType<typeof recentLoad> | null>(null);
+  React.useEffect(() => {
+    const refresh = () => { void loadRecentTraining().then(setRecent).catch(() => setRecent([])); };
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => clearInterval(timer);
+  }, []);
+  const energy = feeling;
+  const fatigue = null;
+  const sleepHours = sleep === '' ? null : Number(sleep);
   const [hasDiscomfort, setHasDiscomfort] = useState(false);
   const [discomfortArea, setDiscomfortArea] = useState('');
   const [starting, setStarting] = useState(false);
 
   const saveOptionalCheckIn = async () => {
-    if (hasDiscomfort && discomfortArea.trim()) {
+    if (hasDiscomfort || energy !== null || sleepHours !== null) {
       await profileRepo.saveRecoveryLog({
         date: toIsoDate(),
-        sleepHours: null,
+        sleepHours,
         sleepQuality: null,
         energy,
         fatigue,
         stress: null,
-        discomfort: `Molestia previa al entrenamiento (${draft.title}): ${discomfortArea.trim()}`,
-        discomfortAreas: [discomfortArea.trim()],
+        discomfort: hasDiscomfort ? `Molestia previa al entrenamiento (${draft.title}): ${discomfortArea.trim() || 'Sin zona indicada'}` : null,
+        discomfortAreas: hasDiscomfort && discomfortArea.trim() ? [discomfortArea.trim()] : [],
         notes: 'Registrado en preparación previa.',
       });
     }
@@ -206,40 +218,58 @@ export const PreWorkoutScreen: React.FC<PreWorkoutScreenProps> = ({ draft }) => 
       <Card className="space-y-3.5">
         <div className="flex items-center gap-2 font-display text-[15px] font-bold text-[var(--tg-text)]">
           <Sparkles className="h-4 w-4 text-[#4C8DFF]" />
-          <span>Estado actual (opcional)</span>
+          <span>TRUE Coach · Antes de entrenar</span>
         </div>
-
-        <div className="space-y-2.5">
-          <div>
-            <div className="flex justify-between text-[12px] mb-1">
-              <span className="font-semibold text-[var(--tg-text-secondary)]">Energía</span>
-              <span className="font-bold text-[var(--tg-accent)] tabular-nums">{energy}/10</span>
+        <div className="space-y-2 text-sm">
+          <strong>Carga muscular estimada · últimas 72 h</strong>
+          {!!recent?.length && (
+            <div>
+              <div className="grid grid-cols-2 gap-1">
+                {(['front','back'] as const).map(view => (
+                  <AnatomyViewer key={view} orientation={view} loadPalette interactive={false}
+                    showOrientationToggle={false} allowZoom={false} heightClass="h-[210px]"
+                    primarySlugs={recent.filter(r => r.level === 'Alta').map(r => r.slug)}
+                    secondarySlugs={recent.filter(r => r.level === 'Media').map(r => r.slug)}
+                    stabilizerSlugs={recent.filter(r => r.level === 'Baja').map(r => r.slug)} />
+                ))}
+              </div>
+              <div className="flex justify-center gap-4 text-xs font-bold">
+                <span className="text-[#85d8ff]">● Baja</span><span className="text-[#ffb349]">● Media</span><span className="text-[#ff7974]">● Alta</span>
+              </div>
             </div>
-            <input
-              type="range"
-              min={1}
-              max={10}
-              value={energy}
-              onChange={(e) => setEnergy(Number(e.target.value))}
-              className="w-full accent-[var(--tg-accent)]"
-            />
-          </div>
-
-          <div>
-            <div className="flex justify-between text-[12px] mb-1">
-              <span className="font-semibold text-[var(--tg-text-secondary)]">Fatiga previa</span>
-              <span className="font-bold text-[#FFAD42] tabular-nums">{fatigue}/10</span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={10}
-              value={fatigue}
-              onChange={(e) => setFatigue(Number(e.target.value))}
-              className="w-full accent-[#FFAD42]"
-            />
-          </div>
+          )}
+          {recent === null ? <p>Consultando historial…</p> : !recent.length ?
+            <p>Sin series recientes con datos suficientes.</p> :
+            recent.map(r => (
+              <div key={r.slug} className="flex items-center justify-between gap-2">
+                <div>{MUSCLE_DISPLAY_NAMES[r.slug] ?? r.slug}
+                  {draft.muscleSlugs.includes(r.slug) && <span className="text-[var(--tg-accent)]"> · Hoy</span>}
+                  <div className="text-xs text-[var(--tg-text-secondary)]">{r.sets} series · hace {r.hours < 1 ? 'menos de 1' : Math.floor(r.hours)} h</div>
+                </div>
+                <strong className={r.level === 'Alta' ? 'text-[#FFAD42]' : ''}>{r.level}</strong>
+              </div>
+            ))}
+          <p className="text-xs text-[var(--tg-text-secondary)]">Las series recientes y directas pesan más. La carga no mide tu recuperación real.</p>
         </div>
+        <label className="flex justify-between items-center text-sm">
+          Horas de sueño (opcional)
+          <select className="bg-[var(--tg-bg)] text-[var(--tg-text)] rounded-lg p-2" value={sleep} onChange={e => setSleep(e.target.value)}>
+            <option value="">Sin dato</option>
+            {Array.from({length:49}, (_,i) => <option key={i} value={i/2}>{i/2} h</option>)}
+          </select>
+        </label>
+        <fieldset>
+          <legend className="text-sm font-semibold mb-2">¿Cómo te sientes hoy de energía?</legend>
+          <div className="flex gap-1">
+            {(['Baja','Media','Alta'] as const).map((label,i) => {
+              const value = [2,5,9][i];
+              return <button key={label} type="button" aria-pressed={energy === value}
+                className={'flex-1 min-h-11 rounded-xl text-sm font-bold ' + (energy === value ? 'bg-[var(--tg-accent)] text-black' : 'border border-white/20')}
+                onClick={() => setFeeling(energy === value ? null : value)}>{label}</button>;
+            })}
+          </div>
+          <p className="text-xs mt-2 text-[var(--tg-text-secondary)]">Opcional · toca de nuevo para borrar.</p>
+        </fieldset>
 
         {/* Registro opcional de molestias */}
         <button

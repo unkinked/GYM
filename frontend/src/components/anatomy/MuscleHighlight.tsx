@@ -8,6 +8,7 @@ import {
 export type MuscleHighlightRole = 'primary' | 'secondary' | 'stabilizer' | 'selected';
 
 interface MuscleHighlightProps {
+  loadPalette?: boolean;
   orientation: BodyOrientation;
   primaryRegions: AnatomyRegionId[];
   secondaryRegions?: AnatomyRegionId[];
@@ -28,16 +29,19 @@ const ROLE_FILL: Record<MuscleHighlightRole, { color: string; glow: string; opac
  * para preservar 100% del volumen 3D, las fibras y el sombreado de estudio del cuerpo base.
  */
 export const MuscleHighlight: React.FC<MuscleHighlightProps> = ({
+  loadPalette,
   orientation,
   primaryRegions,
   secondaryRegions = [],
   stabilizerRegions = [],
   selectedRegion = null,
 }) => {
-  const filterId = `tg-muscle-soft-${orientation}`;
+  const filterId = React.useId().replace(/:/g, "");
 
   const renderRolePaths = (regions: AnatomyRegionId[], role: MuscleHighlightRole) => {
-    const style = ROLE_FILL[role];
+    const color = loadPalette && role !== 'selected'
+      ? { primary: '#ff7974', secondary: '#ffb349', stabilizer: '#85d8ff' }[role] : null;
+    const style = color ? { ...ROLE_FILL[role], color, glow: color } : ROLE_FILL[role];
     return regions.map((regionId) => {
       const def = ANATOMY_REGION_BY_ID.get(regionId);
       const paths = def?.visualPaths[orientation];

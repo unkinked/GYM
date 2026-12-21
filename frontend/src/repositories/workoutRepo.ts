@@ -4,7 +4,7 @@ import {
   type SummarySet,
 } from '@shared/logic/summary';
 import { generateApproachSets } from '@shared/logic/approach';
-import { suggestProgression, type ProgressionSession } from '@shared/logic/progression';
+import { type CoachSessionInput, type ProgressionSession } from '@shared/logic/progression';
 import {
   DEFAULT_APPROACH_PREFERENCES,
   DEFAULT_PROGRESSION_PREFERENCES,
@@ -107,18 +107,27 @@ export const workoutRepo = {
   /**
    * Busca las series completadas de la sesión más reciente finalizada para un ejercicio.
    */
-  async getPreviousExerciseSets(exerciseId: string, excludeWorkoutId?: string): Promise<WorkoutSet[]> {
-    const finished = await this.listFinishedWorkouts();
-    const finishedIds = new Set(
-      finished.filter((w) => w.id !== excludeWorkoutId).map((w) => w.id),
-    );
+  async getPreviousExerciseSets(exerciseId: string, excludeWorkoutId?: string, machineId: string | null = null): Promise<WorkoutSet[]> {
+    const [finished, current, days, exercise] = await Promise.all([
+      this.listFinishedWorkouts(), excludeWorkoutId ? db.workouts.get(excludeWorkoutId) : undefined,
+      db.routineDays.toArray(), db.exercises.get(exerciseId),
+    ]);
+    if (!machineId && exercise?.loadType === 'machine_weight') return [];
+    const light = (w: Workout) => {
+      const day = days.find(d => d.id === w.routineDayId);
+      return day ? day.intensity === 'light' : /liger[oa]/i.test(w.title);
+    };
+    const eligible = new Map(finished.filter(w => w.id !== excludeWorkoutId &&
+      (!current || light(w) === light(current))).map(w => [w.id, Date.parse(w.startedAt)]));
     const wes = (await db.workoutExercises.where('exerciseId').equals(exerciseId).toArray())
-      .filter((we) => !we.deletedAt && finishedIds.has(we.workoutId))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .filter(we => !we.deletedAt && we.machineId === machineId && eligible.has(we.workoutId))
+      .sort((a,b) => eligible.get(b.workoutId)! - eligible.get(a.workoutId)!);
 
     for (const we of wes) {
       const sets = (await db.workoutSets.where('workoutExerciseId').equals(we.id).toArray())
-        .filter((s) => !s.deletedAt && s.completed)
+        .filter(s => !s.deletedAt && s.completed && s.verificationStatus === 'verified' &&
+          ['normal','failure'].includes(s.setType) && (!exercise ||
+            (s.loadType === exercise.loadType && s.weightEntryMode === exercise.weightEntryMode)))
         .sort((a, b) => a.position - b.position);
       if (sets.length > 0) return sets;
     }
@@ -281,7 +290,7 @@ export const workoutRepo = {
             reps: prev?.reps ?? re.repsMin ?? null,
             durationSeconds: re.durationMinSeconds ?? prev?.durationSeconds ?? null,
             distanceMeters: prev?.distanceMeters ?? null,
-            rir: re.rirTarget ?? null,
+            rir: null,
             rpe: null,
             completed: false,
             verificationStatus: 'verified',
@@ -359,7 +368,7 @@ export const workoutRepo = {
         reps: prev?.reps ?? 10,
         durationSeconds: prev?.durationSeconds ?? null,
         distanceMeters: null,
-        rir: 2,
+        rir: null,
         rpe: null,
         completed: false,
         verificationStatus: 'verified',
@@ -386,6 +395,7 @@ export const workoutRepo = {
       'workout-exercises',
       {
         ...cleanExisting,
+        machineId: null,
         exerciseId: newExerciseId,
         notes: note ?? existing.notes,
       },
@@ -439,6 +449,12 @@ export const workoutRepo = {
     return updated;
   },
 
+  async updateCoachEntry(id: string, patch: Pick<Partial<WorkoutExercise>, 'machineId' | 'discomfort'>) {
+    const entry = await db.workoutExercises.get(id);
+    if (!entry || entry.deletedAt) return;
+    await upsertSynced<WorkoutExercise>(db.workoutExercises, 'workoutExercises', 'workout-exercises', { ...entry, ...patch });
+  },
+
   async updateWorkoutExerciseNotes(workoutExerciseId: string, notes: string): Promise<void> {
     const existing = await db.workoutExercises.get(workoutExerciseId);
     if (!existing) return;
@@ -481,7 +497,7 @@ export const workoutRepo = {
       reps: copyFrom?.reps ?? null,
       durationSeconds: copyFrom?.durationSeconds ?? null,
       distanceMeters: copyFrom?.distanceMeters ?? null,
-      rir: copyFrom?.rir ?? null,
+      rir: null,
       rpe: null,
       completed: false,
       verificationStatus: 'verified',
@@ -795,7 +811,7 @@ export const workoutRepo = {
    * Calcula sugerencia de progresión explicable local (@shared/logic/progression.ts).
    * Nunca se aplica automáticamente (requiresAcceptance: true).
    */
-  async getProgressionSuggestionForExercise(
+  async getCoachInput(
     exerciseId: string,
     opts: {
       routineExerciseId?: string | null;
@@ -806,16 +822,20 @@ export const workoutRepo = {
       repsMax: number | null;
       rirTarget: number | null;
       intensityClass?: 'normal' | 'light';
+      entryMode?: WorkoutSet['weightEntryMode'];
+      through?: string;
     },
-  ): Promise<ProgressionSuggestion> {
-    const [prefs, finished, phases, allWe, allSets] = await Promise.all([
+  ): Promise<CoachSessionInput> {
+    const [prefs, finished, phases, allWe, days, machine] = await Promise.all([
       profileRepo.getPreferences(),
       this.listFinishedWorkouts(),
       profileRepo.listPhases(),
       db.workoutExercises.where('exerciseId').equals(exerciseId).toArray(),
-      db.workoutSets.toArray(),
+      db.routineDays.toArray(),
+      opts.machineId ? db.machines.get(opts.machineId) : undefined,
     ]);
-
+    const allSets = await db.workoutSets.where('workoutExerciseId').anyOf(allWe.map(e => e.id)).toArray();
+    const scale = machine?.weightScaleId && !machine.deletedAt ? await db.weightScales.get(machine.weightScaleId) : null;
     const wMap = new Map(finished.map((w) => [w.id, w]));
     const setsByWe = new Map<string, WorkoutSet[]>();
     for (const s of allSets) {
@@ -830,15 +850,19 @@ export const workoutRepo = {
       if (we.deletedAt) continue;
       const w = wMap.get(we.workoutId);
       if (!w) continue;
-      const sets = setsByWe.get(we.id) ?? [];
+      if (opts.through && Date.parse(w.startedAt) > Date.parse(opts.through)) continue;
+      const sets = (setsByWe.get(we.id) ?? []).filter(s =>
+        !opts.entryMode || (s.weightEntryMode === opts.entryMode && s.loadType === opts.loadType));
+      const day = days.find(d => d.id === w.routineDayId);
       history.push({
         workoutId: w.id,
         startedAt: w.startedAt,
         machineId: we.machineId,
-        intensityClass: w.title.toLowerCase().includes('ligero') ? 'light' : 'normal',
+        intensityClass: (day ? day.intensity === 'light' : /liger[oa]/i.test(w.title)) ? 'light' : 'normal',
         discomfort: Boolean(w.discomfort || we.discomfort),
         fatigue: w.fatigue,
-        sets: sets.map((s) => ({
+        sets: sets.sort((a,b) => a.position - b.position).map((s) => ({
+          id: s.id,
           setType: s.setType,
           warmupKind: s.warmupKind ?? null,
           weightValue: s.weightValue,
@@ -856,7 +880,7 @@ export const workoutRepo = {
     const today = nowIso().slice(0, 10);
     const activePhase = phases.find((p) => p.startDate <= today && (!p.endDate || p.endDate >= today));
 
-    return suggestProgression({
+    return {
       exerciseId,
       routineExerciseId: opts.routineExerciseId ?? null,
       machineId: opts.machineId ?? null,
@@ -869,11 +893,12 @@ export const workoutRepo = {
         rirTarget: opts.rirTarget,
       },
       history,
-      scale: null,
+      scale: scale && !scale.deletedAt && scale.unit !== 'level' && scale.values.length
+        ? { unit: scale.unit, values: scale.values.filter(v => Number.isFinite(v) && v > 0) } : null,
       phaseType: activePhase?.type ?? null,
       currentFatigue: null,
       prefs: prefs.progression ?? DEFAULT_PROGRESSION_PREFERENCES,
-    });
+    };
   },
 
   async saveProgressionDecision(input: {

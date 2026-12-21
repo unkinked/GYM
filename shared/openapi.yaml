@@ -741,6 +741,85 @@ paths:
         - { name: routineExerciseId, in: query, schema: { type: string, format: uuid } }
       responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/ProgressionSuggestion' }, meta: { type: object } } } } } } }
 
+  # ---------------------------------------------------------------- TRUE COACH (RC6) · detalle en docs/backend/RC6_COACH.md
+  /coach/next-session:
+    post:
+      tags: [Coach]
+      summary: Inicio de la próxima sesión equivalente (planNextSession). Nunca se aplica sola
+      description: Cuerpo estricto (campos desconocidos ⇒ 400). Con routineDayId devuelve una lista; con exerciseId, un objeto. recentLoad es contexto estimado opcional (forma de recentLoad() de la app), nunca motivo de subida.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                routineDayId: { type: string, format: uuid }
+                exerciseId: { type: string, format: uuid }
+                routineExerciseId: { type: string, format: uuid, nullable: true }
+                machineId: { type: string, format: uuid, nullable: true }
+                intensity: { type: string, enum: [normal, light] }
+                maxJumpPercent: { type: number, minimum: 1, maximum: 100, default: 10 }
+                recentLoad:
+                  type: array
+                  nullable: true
+                  maxItems: 80
+                  items: { $ref: '#/components/schemas/RecentMuscleLoad' }
+      responses: { '200': { description: 'CoachSessionPlan (o lista)' }, '400': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+  /coach/next-set:
+    post:
+      tags: [Coach]
+      summary: Próxima serie del entrenamiento en curso (suggestNextSet). Subir sólo como opción y con RIR fiable
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                exerciseId: { type: string, format: uuid }
+                workoutExerciseId: { type: string, format: uuid, description: 'Lee las series del servidor si no se envía todaySets' }
+                routineExerciseId: { type: string, format: uuid, nullable: true }
+                machineId: { type: string, format: uuid, nullable: true }
+                intensity: { type: string, enum: [normal, light] }
+                todaySets: { type: array, maxItems: 60, items: { type: object, description: 'ProgressionSet (+ id y effortSource opcionales)' } }
+                plannedLoad: { type: object, nullable: true, properties: { weightValue: { type: number }, weightUnit: { type: string, enum: [kg, lb] } } }
+                discomfortNow: { type: boolean }
+                maxJumpPercent: { type: number, minimum: 1, maximum: 100 }
+      responses: { '200': { description: NextSetSuggestion }, '400': { $ref: '#/components/responses/Error' } }
+  /coach/ai/status:
+    get:
+      tags: [Coach]
+      summary: Estado de la IA opcional (activada en servidor, clave configurada, consentimiento, límites). Nunca expone la clave
+      responses: { '200': { description: OK } }
+  /coach/ai/consent:
+    put:
+      tags: [Coach]
+      summary: Consentimiento explícito del usuario para enviar códigos de regla a Groq (revocable)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [consent], properties: { consent: { type: boolean } } } } } }
+      responses: { '200': { description: 'Estado actualizado' } }
+  /coach/ai/explain:
+    post:
+      tags: [Coach]
+      summary: Explicación en español de reglas ya calculadas. Si la IA no está disponible o falla, explicación local (200 siempre)
+      description: Sólo admite códigos de regla y preferencias permitidas (estricto). Las propuestas traen `apply` para PATCH /preferences, que la app ejecuta SÓLO tras confirmación del usuario.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, codes, uncertainty]
+              properties:
+                kind: { type: string, enum: [next_session, next_set] }
+                outcome: { type: string, enum: [INCREASE_WEIGHT, MAINTAIN_WEIGHT, INCREASE_REPS, REVIEW_LOAD, INSUFFICIENT_DATA, NO_RECOMMENDATION] }
+                action: { type: string, enum: [REPEAT, REDUCE_LOAD, TARGET_REACHED, NO_RECOMMENDATION] }
+                codes: { type: array, minItems: 1, maxItems: 20, items: { type: string, description: 'CoachCode (shared/logic/progression.ts)' } }
+                uncertainty: { type: string, enum: [low, medium, high] }
+                allowedChanges: { type: array, items: { type: string, enum: [minRirForIncrease, maxRpeForIncrease, reviewAfterSessionsBelowMin, fatigueBlockThreshold, cutPriority, bulkPriority] } }
+      responses: { '200': { description: 'ExplainResult { source: ai|local, explanation, localExplanation, proposals, requiresConfirmation: true, fallbackReason, cached }' }, '400': { $ref: '#/components/responses/Error' } }
+
   # ---------------------------------------------------------------- MI GIMNASIO (v1.1)
   /machines/{id}/history:
     get:
@@ -956,6 +1035,17 @@ components:
           schema: { $ref: '#/components/schemas/ErrorEnvelope' }
           example: { error: { code: VALIDATION_ERROR, message: Datos inválidos, details: [ { path: heightCm, message: Debe ser positivo } ] } }
   schemas:
+    RecentMuscleLoad:
+      type: object
+      additionalProperties: false
+      required: [slug, hours, sets, level]
+      description: Indicador ESTIMADO de carga reciente por músculo (no es una medición de recuperación).
+      properties:
+        slug: { type: string }
+        hours: { type: number, minimum: 0, maximum: 72 }
+        sets: { type: number, minimum: 0 }
+        score: { type: number }
+        level: { type: string, enum: [Baja, Media, Alta] }
     Envelope:
       type: object
       required: [data, meta]

@@ -19,7 +19,7 @@ import { type DB, all, get, run, schemaVersion } from '../db/database.js';
 import { AppError, notFound, unauthorized } from '../lib/errors.js';
 import { ok, parse } from '../lib/http.js';
 import { nowIso } from '../lib/util.js';
-import { createPairingCode, invalidatePairingCodes, pairingStatus } from '../modules/auth.js';
+import { createPairingCode, invalidatePairingCodes, pairingStatus, authorizeRemoteQr } from '../modules/auth.js';
 import { createBackup, listBackups, nextAutoBackupAt, pruneBackups, resolveBackup, verifyBackup } from '../modules/backup.js';
 import { recentEvents, recordEvent } from '../modules/events.js';
 import { checkAdminKey, detectLan, hostInfo, type LanAddress } from '../modules/server-host.js';
@@ -144,10 +144,15 @@ export function registerServerPanel(app: FastifyInstance, deps: PanelDeps): void
 
     // --- Vinculación
     p.post('/server/api/pairing', async (req) => {
-      const b = parse(z.object({ minutes: z.number().int().min(1).max(60).optional(), method: z.enum(['qr', 'manual']).optional() }), req.body ?? {});
+      const b = parse(z.object({ minutes: z.number().int().min(1).max(60).optional(), method: z.enum(['qr', 'manual', 'remote']).optional() }), req.body ?? {});
+      const remote = b.method === 'remote';
+      if (remote && (config.REMOTE_ENABLED !== 'true' || !/^https:\/\/[a-z0-9.-]+\/?$/i.test(config.PUBLIC_URL))) {
+        throw new AppError(409, 'INVALID_STATE', 'Configura primero el dominio HTTPS de ngrok.');
+      }
       const user = get(db, 'SELECT id FROM users ORDER BY created_at LIMIT 1');
       if (!user) throw new AppError(409, 'INVALID_STATE', 'No hay usuario en la base');
-      const c = createPairingCode(db, b.minutes ?? config.PAIRING_TTL_MINUTES, b.method ?? 'qr');
+      const c = createPairingCode(db, remote ? 2 : b.minutes ?? config.PAIRING_TTL_MINUTES, b.method === 'manual' ? 'manual' : 'qr');
+      if (remote) authorizeRemoteQr(db, c.code);
       const lan = deps.lan();
       const tls = deps.tls();
       const lanSurface = deps.surfaces().find((s) => s.surface === 'lan' && s.listening);
@@ -156,6 +161,10 @@ export function registerServerPanel(app: FastifyInstance, deps: PanelDeps): void
         urls: { lan: lanSurface ? `${lanSurface.url}/api/v1` : null, local: null, remote: config.REMOTE_ENABLED === 'true' && config.PUBLIC_URL ? `${config.PUBLIC_URL.replace(/\/$/, '')}/api/v1` : null },
         code: c.code, exp: c.expiresAt, tls: { caSha256: tls?.caSha256 ?? null, certSha256: tls?.certSha256 ?? null },
       };
+      if (remote) {
+        qrPayload.urls.lan = null;
+        qrPayload.tls = { caSha256: null, certSha256: null };
+      }
       const qrSvg = await QRCode.toString(JSON.stringify(qrPayload), { type: 'svg', errorCorrectionLevel: 'M', margin: 2, color: { dark: '#000000', light: '#ffffff' } });
       recordEvent({ level: 'info', surface: 'local', message: `Código de vinculación creado (${b.method ?? 'qr'}), caduca ${c.expiresAt}` });
       return ok({ id: c.id, code: c.code, expiresAt: c.expiresAt, qrPayload, qrSvg, lanAvailable: Boolean(lan && lanSurface) });

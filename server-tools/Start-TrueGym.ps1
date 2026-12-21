@@ -4,6 +4,7 @@
 # - No abre puertos del router, no crea túneles, no cambia el firewall y no impide la suspensión del PC.
 param([switch]$Foreground)
 . (Join-Path $PSScriptRoot '_TrueGymCommon.ps1')
+Remove-Item -LiteralPath (Join-Path $script:TgServer 'paused') -ErrorAction SilentlyContinue
 
 $state = Get-TgState
 if ($state -and (Test-TgHealth)) {
@@ -22,6 +23,25 @@ try {
   Write-Host 'Comprobando migraciones (copia previa automática si hay cambios)...'
   & $node $tsx 'scripts/migrate.ts'
   if ($LASTEXITCODE -ne 0) { Write-Host 'La migración no se completó; el servidor no se inicia.' -ForegroundColor Red; exit $LASTEXITCODE }
+
+  # Credencial opcional solo para la cuenta de Windows que la guardo.
+  $groqFile = Join-Path $env:LOCALAPPDATA 'TrueGymTools\groq.dpapi'
+  if ((Test-Path -LiteralPath $groqFile) -and !$env:GROQ_API_KEY) {
+    try {
+      $encoded = [IO.File]::ReadAllText($groqFile).Trim()
+      if ($encoded.StartsWith('v1:')) {
+        [void][Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')
+        $plain = [Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($encoded.Substring(3)),$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
+        try { $env:GROQ_API_KEY = [Text.Encoding]::UTF8.GetString($plain) }
+        finally { [Array]::Clear($plain,0,$plain.Length) }
+      } else {
+        $protected = ConvertTo-SecureString $encoded -ErrorAction Stop
+        $env:GROQ_API_KEY = [Net.NetworkCredential]::new('', $protected).Password
+      }
+      $env:COACH_AI_ENABLED = 'true'
+      $env:COACH_AI_MODEL = 'openai/gpt-oss-20b'
+    } catch { Write-Warning 'No se pudo leer la clave de Groq. Continua el entrenador local.' }
+  }
 
   if ($Foreground) { & $node $tsx 'src/index.ts'; exit $LASTEXITCODE }
 

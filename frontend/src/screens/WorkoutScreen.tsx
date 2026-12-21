@@ -1,3 +1,4 @@
+import { LiveCoach } from '@/components/TrueCoach';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertOctagon,
@@ -108,10 +109,15 @@ export const WorkoutScreen: React.FC = () => {
   const [expandedSetActionsId, setExpandedSetActionsId] = useState<string | null>(null);
 
   // Sensaciones al finalizar
-  const [energy, setEnergy] = useState<number>(7);
-  const [fatigue, setFatigue] = useState<number>(6);
-  const [difficulty, setDifficulty] = useState<number>(7);
+  const [energy, setEnergy] = useState<number | null>(null);
+  const [fatigue, setFatigue] = useState<number | null>(null);
+  const [difficulty, setDifficulty] = useState<number | null>(null);
   const [workoutNotes, setWorkoutNotes] = useState('');
+  useEffect(() => {
+    setEnergy(null);
+    setFatigue(null);
+    setDifficulty(null);
+  }, [activeWorkout?.workout.id]);
   const [finishing, setFinishing] = useState(false);
 
   // Gestos táctiles (swipe horizontal para cambiar de ejercicio en Modo Enfoque)
@@ -168,7 +174,7 @@ export const WorkoutScreen: React.FC = () => {
     void load();
   }, [activeWorkout?.workout.id]);
 
-  const exercisesKey = activeWorkout?.exercises.map((e) => `${e.id}:${e.exerciseId}`).join(',') ?? '';
+  const exercisesKey = activeWorkout?.exercises.map((e) => `${e.id}:${e.exerciseId}:${e.machineId}`).join(',') ?? '';
 
   useEffect(() => {
     if (!activeWorkout) return;
@@ -178,8 +184,9 @@ export const WorkoutScreen: React.FC = () => {
         const prev = await workoutRepo.getPreviousExerciseSets(
           we.exerciseId,
           activeWorkout.workout.id,
+          we.machineId,
         );
-        nextMap.set(we.exerciseId, prev);
+        nextMap.set(we.id, prev);
       }
       setPrevSetsMap(nextMap);
     };
@@ -655,7 +662,7 @@ export const WorkoutScreen: React.FC = () => {
     );
   };
 
-  const prevSets = currentWe ? (prevSetsMap.get(currentWe.exerciseId) ?? []) : [];
+  const prevSets = currentWe ? (prevSetsMap.get(currentWe.id) ?? []) : [];
   const nextPendingSet = currentWe?.sets.find((s) => !s.completed && s.setType !== 'skipped') ?? null;
   const currentTechLevel = currentExercise
     ? (settings.exerciseTechniqueLevels[currentExercise.id] ?? settings.defaultTechniqueLevel)
@@ -839,7 +846,7 @@ export const WorkoutScreen: React.FC = () => {
           {activeWorkout.exercises.map((we, idx) => {
             const ex = exMap.get(we.exerciseId);
             if (!ex) return null;
-            const pSets = prevSetsMap.get(we.exerciseId) ?? [];
+            const pSets = prevSetsMap.get(we.id) ?? [];
             const doneCount = we.sets.filter((s) => s.completed).length;
 
             return (
@@ -1070,6 +1077,9 @@ export const WorkoutScreen: React.FC = () => {
               )}
             </Card>
 
+            {preferences?.progression?.enabled !== false && <LiveCoach
+              key={[currentWe.id,currentWe.exerciseId,currentWe.machineId,currentWe.discomfort].join(':')}
+              w={w} entry={currentWe} />}
             {/* Tabla editable de series */}
             <Card padding="sm" className="space-y-2">
               <div className="grid grid-cols-[30px_46px_minmax(66px,1fr)_48px_40px_40px] gap-1 px-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--tg-text-secondary)]">
@@ -1300,15 +1310,15 @@ export const WorkoutScreen: React.FC = () => {
               <div className="flex justify-between text-[13px]">
                 <span className="font-semibold text-[var(--tg-text)]">{item.label}</span>
                 <span className="font-display font-bold text-[var(--tg-accent)] tabular-nums">
-                  {item.val}/10
+                  {item.val == null ? 'Sin dato' : item.val + '/10'}
                 </span>
               </div>
               <input
                 type="range"
-                min={1}
+                min={0}
                 max={10}
-                value={item.val}
-                onChange={(e) => item.set(Number(e.target.value))}
+                value={item.val ?? 0}
+                onChange={(e) => item.set(Number(e.target.value) || null)}
                 className="w-full accent-[var(--tg-accent)]"
               />
             </div>

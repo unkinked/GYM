@@ -1,6 +1,10 @@
 ﻿# Detiene TRUE Gym de forma ordenada (cierra conexiones y la base de datos).
 # Sólo actúa sobre el proceso registrado en backend\data\server\running.json.
+param([switch]$Recovery)
 . (Join-Path $PSScriptRoot '_TrueGymCommon.ps1')
+if (!$Recovery -and (Test-Path $script:TgServer)) {
+  New-Item -ItemType File -Force -Path (Join-Path $script:TgServer 'paused') | Out-Null
+}
 
 $state = Get-TgState
 if (-not $state) { Write-Host 'TRUE Gym no está en marcha.'; if (Test-Path -LiteralPath $script:TgState) { Remove-Item -LiteralPath $script:TgState -Force }; exit 0 }

@@ -41,6 +41,9 @@ async function executeTransport(
   url: string,
   init: { method: string; headers: Headers; body?: string; timeoutMs: number },
 ): Promise<{ status: number; ok: boolean; text: string }> {
+  if (new URL(url).hostname.endsWith('.ngrok-free.app')) {
+    init.headers.set('ngrok-skip-browser-warning', 'true');
+  }
   if (isNativeAndroid() && url.toLowerCase().startsWith('https://')) {
     const pinned = await nativeSecurity.hasPinnedHttpsFor(url);
     if (pinned) {
@@ -177,7 +180,23 @@ async function refreshAuthToken(baseUrl: string, refreshToken: string): Promise<
   }
 }
 
+export type CoachStatus = { enabled: boolean; configured: boolean; consent: boolean; available: boolean };
 export const apiClient = {
+  async coachStatus(consent?: boolean) {
+    const result = consent === undefined
+      ? await request<CoachStatus>('/coach/ai/status', { timeoutMs: 5000 })
+      : await request<CoachStatus>('/coach/ai/consent', { method: 'PUT', body: JSON.stringify({consent}) });
+    return result.data;
+  },
+
+  async explainCoach(input: import('./coach').ExplanationRequest) {
+    const { kind, action, outcome, codes, uncertainty } = input;
+    const result = await request<{source: 'local' | 'ai'; explanation: string}>('/coach/ai/explain', {
+      method: 'POST', body: JSON.stringify({ kind, action, outcome, codes, uncertainty, allowedChanges: [] }),
+    });
+    return result.data;
+  },
+
   async probeServerInfo(
     overrideBaseUrl: string,
     expectedCaSha256?: string | null,

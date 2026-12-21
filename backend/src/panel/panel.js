@@ -111,6 +111,10 @@
     $('code').textContent = r.code;
     $('qrUrl').textContent = r.qrPayload.urls.lan || 'LAN no disponible';
     $('pairState').innerHTML = r.lanAvailable ? '<span class="muted">Esperando al teléfono…</span>' : '<span class="warn">La superficie LAN no está activa: el teléfono no podrá conectar.</span>';
+    if (method === 'remote') {
+      $('qrUrl').textContent = r.qrPayload.urls.remote;
+      $('pairState').textContent = 'Escanea este QR privado desde tu móvil.';
+    }
     const exp = Date.parse(r.expiresAt);
     pairTimer = setInterval(async () => {
       const left = Math.max(0, Math.round((exp - Date.now()) / 1000));
@@ -123,6 +127,11 @@
     }, 2000);
   }
   $('pairBtn').onclick = () => startPair('qr').catch((e) => alert(e.message));
+  $('remotePairBtn').onclick = () => {
+    if (confirm('¿Autorizar un único teléfono por internet durante dos minutos? Mantén el QR privado.')) {
+      startPair('remote').catch((e) => alert(e.message));
+    }
+  };
   $('manualBtn').onclick = () => startPair('manual').catch((e) => alert(e.message));
   $('cancelPairBtn').onclick = async () => { const r = await api('pairing', { method: 'DELETE' }); clearInterval(pairTimer); $('qrBox').style.display = 'none'; alert(`Códigos invalidados: ${r.invalidated}`); };
 

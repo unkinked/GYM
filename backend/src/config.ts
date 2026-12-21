@@ -50,6 +50,17 @@ const schema = z.object({
   PAIRING_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(5),
   /** Intentos fallidos de vinculación tolerados (en 10 min) antes de invalidar los códigos activos. */
   PAIRING_MAX_FAILURES: z.coerce.number().int().min(3).max(100).default(10),
+
+  // ------------------------------------------------------------------ RC6: TRUE Coach con IA opcional
+  /** Explicaciones con IA (Groq). Desactivado por defecto; además exige clave y consentimiento del usuario. */
+  COACH_AI_ENABLED: z.enum(['true', 'false']).default('false'),
+  /** Clave de Groq: SÓLO en el entorno del servidor (backend/.env), nunca en la app ni en Git. */
+  GROQ_API_KEY: z.string().default(''),
+  /** Modelo de Groq; verificar disponibilidad en la consola de Groq antes de activarlo. */
+  COACH_AI_MODEL: z.string().min(1).max(100).default('llama-3.1-8b-instant'),
+  COACH_AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+  COACH_AI_PER_MINUTE: z.coerce.number().int().min(1).max(60).default(4),
+  COACH_AI_PER_DAY: z.coerce.number().int().min(1).max(1000).default(40),
 });
 
 export type Config = z.infer<typeof schema> & { corsOrigins: string[] };

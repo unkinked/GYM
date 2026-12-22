@@ -2,8 +2,10 @@
 import { randomUUID as uuid } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { CoachProviderError, type CoachAiProvider } from '../src/modules/coach-ai.js';
+import { tmpdir } from 'node:os';
+import { describe, expect, it, vi } from 'vitest';
+import { loadConfig } from '../src/config.js';
+import { CoachProviderError, coachAiFromConfig, groqProvider, type CoachAiProvider } from '../src/modules/coach-ai.js';
 import { setup } from './helpers.js';
 
 type Day = { id: string; exercises: Array<{ id: string; exerciseId: string; setsMin: number; repsMin: number; repsMax: number }> };
@@ -137,10 +139,8 @@ describe('coach · IA opcional (proveedor simulado)', () => {
   it('respuestas inválidas ⇒ explicación local (JSON roto, clave no permitida, fuera de rango, cifras de carga, enlaces)', async () => {
     const bad = [
       'no es json',
-      JSON.stringify({ explicacion: 'ok' , extra: 1 }),
-      okReply([{ clave: 'enabled', valor: 0, motivo: 'x' }]),
-      okReply([{ clave: 'fatigueBlockThreshold', valor: 8, motivo: 'no está en allowedChanges' }]),
-      okReply([{ clave: 'minRirForIncrease', valor: 9, motivo: 'fuera de rango' }]),
+      JSON.stringify({ propuestas: [] }),
+      JSON.stringify({ explicacion: 7 }),
       JSON.stringify({ explicacion: 'Sube a 62.5 kg la próxima vez.', propuestas: [] }),
       JSON.stringify({ explicacion: 'Mira https://ejemplo.com', propuestas: [] }),
     ];
@@ -152,6 +152,55 @@ describe('coach · IA opcional (proveedor simulado)', () => {
       expect(r, `respuesta ${i}`).toMatchObject({ source: 'local', fallbackReason: 'invalid_response', proposals: [] });
     }
     expect(f.sent).toHaveLength(bad.length);
+  });
+
+  it('una propuesta no permitida se descarta sin perder la explicación', async () => {
+    const bad = [
+      { clave: 'enabled', valor: 0, motivo: 'x' },
+      { clave: 'fatigueBlockThreshold', valor: 8, motivo: 'no está en allowedChanges' },
+      { clave: 'minRirForIncrease', valor: 9, motivo: 'fuera de rango' },
+      { clave: 'minRirForIncrease', valor: 2, motivo: 'Mira https://ejemplo.com' },
+    ];
+    const f = fakeProvider(() => okReply(bad));
+    const { call } = await setup({ coachAiProvider: f.p, config: { COACH_AI_ENABLED: 'true' } });
+    await call('PUT', '/coach/ai/consent', { consent: true });
+    // La app pide sólo explicación (allowedChanges vacío): antes cualquier propuesta anulaba la respuesta
+    for (const allowedChanges of [[], ['minRirForIncrease', 'bulkPriority']]) {
+      const r = (await call('POST', '/coach/ai/explain', req({ allowedChanges }))).body.data;
+      expect(r).toMatchObject({ source: 'ai', fallbackReason: null, proposals: [] });
+      expect(r.explanation).toMatch(/Mantienes la carga/);
+    }
+  });
+
+  it('Groq: pide el esquema estricto, reintenta en JSON simple y distingue clave, modelo y red', async () => {
+    const seen: Array<{ model: string; response_format: { type: string } }> = [];
+    let answer: (n: number) => Response = () => new Response('{}', { status: 500 });
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => { seen.push(JSON.parse(init.body)); return answer(seen.length); });
+    try {
+      const good = () => new Response(JSON.stringify({ choices: [{ message: { content: okReply() } }] }));
+      const run = async (reply: typeof answer) => {
+        seen.length = 0;
+        answer = reply;
+        const t = await setup({ coachAiProvider: groqProvider('clave-de-prueba', 'openai/gpt-oss-20b'), config: { COACH_AI_ENABLED: 'true' } });
+        await t.call('PUT', '/coach/ai/consent', { consent: true });
+        return (await t.call('POST', '/coach/ai/explain', req({ allowedChanges: [] }))).body.data;
+      };
+      expect(await run(good)).toMatchObject({ source: 'ai', provider: 'groq' });
+      expect(seen.map((s) => s.response_format.type)).toEqual(['json_schema']);
+      expect(await run((n) => (n === 1 ? new Response('{}', { status: 400 }) : good()))).toMatchObject({ source: 'ai' });
+      expect(seen.map((s) => s.response_format.type)).toEqual(['json_schema', 'json_object']);
+      expect((await run(() => new Response('{}', { status: 401 }))).fallbackReason).toBe('invalid_key');
+      expect((await run(() => new Response('{}', { status: 404 }))).fallbackReason).toBe('model_unavailable');
+      expect((await run(() => new Response('{}', { status: 500 }))).fallbackReason).toBe('provider_error');
+      expect((await run(() => { throw new TypeError('fetch failed'); })).fallbackReason).toBe('network');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('un .env con el modelo que Groq retiró usa su sustituto', () => {
+    const cfg = loadConfig({ GROQ_API_KEY: 'clave-de-prueba', COACH_AI_ENABLED: 'true', COACH_AI_MODEL: 'llama-3.1-8b-instant', SERVER_DATA_DIR: join(tmpdir(), uuid()) });
+    expect(coachAiFromConfig(cfg).status('u').model).toBe('openai/gpt-oss-20b');
   });
 
   it('cuota agotada (429) ⇒ local y espera sin volver a llamar', async () => {

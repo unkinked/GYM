@@ -23,6 +23,7 @@ import { profileRepo } from '@/repositories/profileRepo';
 import { workoutRepo, type WorkoutFull } from '@/repositories/workoutRepo';
 import { useAppStore } from '@/state/useAppStore';
 import { formatDurationSeconds, formatShortDateEs } from '@/utils/dates';
+import { formatRecordValue, recordLabel } from '@/utils/records';
 import { formatWeight, formatWeightWithUnit } from '@/utils/weights';
 
 interface WorkoutSummaryScreenProps {
@@ -364,16 +365,12 @@ export const WorkoutSummaryScreen: React.FC<WorkoutSummaryScreenProps> = ({ work
                   {exMap.get(pr.exerciseId)?.name ?? 'Ejercicio'}
                 </div>
                 <div className="text-[11px] text-[var(--tg-text-secondary)]">
-                  {pr.recordType === 'max_weight'
-                    ? 'Peso máximo'
-                    : pr.recordType === 'est_1rm'
-                      ? '1RM estimado'
-                      : 'Volumen en serie'}
-                  {pr.previous !== null ? ` · Antes ${formatWeight(pr.previous, 1)} kg` : ''}
+                  {recordLabel(pr.recordType)}
+                  {pr.previous !== null ? ` · Antes ${formatRecordValue(pr.recordType, pr.previous)}` : ''}
                 </div>
               </div>
               <span className="font-display text-[16px] font-bold text-[var(--tg-accent)] tabular-nums">
-                {formatWeight(pr.value, 1)} kg
+                {formatRecordValue(pr.recordType, pr.value)}
               </span>
             </div>
           ))}

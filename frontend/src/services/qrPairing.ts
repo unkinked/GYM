@@ -57,7 +57,7 @@ export function validateServerUrl(
   } catch {
     return {
       ok: false,
-      error: 'URL inválida. Ejemplo en red local: http://192.168.1.10:3000/api/v1',
+      error: 'Dirección inválida. Debe empezar por https://, por ejemplo https://mi-pc.ejemplo.ts.net',
     };
   }
 

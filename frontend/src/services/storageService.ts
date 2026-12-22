@@ -19,6 +19,7 @@ const KEYS = {
   AUTH_TOKENS: 'tg_auth_tokens',
   PINNED_SERVER: 'tg_pinned_server',
   SYNC_CURSOR: 'tg_sync_cursor',
+  FULL_RESYNC: 'tg_full_resync',
   LAST_SYNC_AT: 'tg_last_sync_at',
   APP_SETTINGS: 'tg_app_settings',
   REST_TIMER: 'tg_rest_timer',
@@ -154,6 +155,16 @@ export const storageService = {
 
   async setSyncCursor(cursor: string): Promise<void> {
     await setRaw(KEYS.SYNC_CURSOR, cursor);
+  },
+
+  /** Motivo por el que falta recibir todo el PC desde cero: vinculación nueva o copia restaurada. */
+  async getFullResync(): Promise<'pair' | 'restored' | null> {
+    return (await getRaw(KEYS.FULL_RESYNC)) as 'pair' | 'restored' | null;
+  },
+
+  async setFullResync(reason: 'pair' | 'restored' | null): Promise<void> {
+    if (reason) await setRaw(KEYS.FULL_RESYNC, reason);
+    else await removeRaw(KEYS.FULL_RESYNC);
   },
 
   async getLastSyncAt(): Promise<string | null> {

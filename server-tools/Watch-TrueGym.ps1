@@ -8,8 +8,20 @@ function Write-TgEvent([string]$message) {
   }
   Add-Content -LiteralPath $log -Value "$(Get-Date -Format s) $message"
 }
+# Igual que el servidor: sin REMOTE_ENABLED=true en backend\.env, el acceso remoto esta apagado.
+function Test-TgRemoteEnabled {
+  $value = $env:REMOTE_ENABLED
+  $envFile = Join-Path $script:TgBackend '.env'
+  if (!$value -and (Test-Path -LiteralPath $envFile)) {
+    foreach ($line in Get-Content -LiteralPath $envFile) {
+      if ($line -match '^\s*REMOTE_ENABLED\s*=\s*["'']?(\w+)') { $value = $Matches[1] }
+    }
+  }
+  return $value -eq 'true'
+}
 function Test-TgListeners {
   if (!(Test-TgHealth)) { return $false }
+  if (!(Test-TgRemoteEnabled)) { return $true }
   try {
     $response = Invoke-RestMethod 'http://127.0.0.1:3001/api/v1/health' -TimeoutSec 4
     return $response.data.status -eq 'ok'
@@ -38,6 +50,8 @@ if (!(Test-TgListeners)) {
   & "$PSScriptRoot\Start-TrueGym.ps1"
   if (!(Test-TgListeners)) { Write-TgEvent 'Inicio fallido'; exit 1 }
 }
+# Acceso remoto apagado por el usuario: no tocar Tailscale ni Funnel.
+if (!(Test-TgRemoteEnabled)) { Write-TgEvent 'Local OK. Remoto desactivado'; return }
 # No reiniciar SQLite por una caida de Internet.
 $ts = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
 $info = & $ts status --json | ConvertFrom-Json

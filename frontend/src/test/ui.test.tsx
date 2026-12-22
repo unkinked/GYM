@@ -7,6 +7,7 @@ import { profileRepo } from '@/repositories/profileRepo';
 import { apiClient } from '@/services/apiClient';
 import { mediaService } from '@/services/mediaService';
 import { syncEngine } from '@/services/syncEngine';
+import { nextCutPhase } from '@/utils/trainingPhase';
 import { useAppStore } from '@/state/useAppStore';
 
 describe('Flujo de UI: Instalación limpia (PC QR + Recuperación) y Onboarding offline', () => {
@@ -146,9 +147,9 @@ describe('Flujo de UI: Instalación limpia (PC QR + Recuperación) y Onboarding 
     const measurements = await profileRepo.listMeasurements();
     expect(measurements).toHaveLength(0);
 
-    // Debe haber creado la etapa de Definición Enero 2027
+    // Debe haber creado la etapa de Definición desde el mes siguiente
     const phases = await profileRepo.listPhases();
-    expect(phases.some((p) => p.type === 'definicion' && p.startDate === '2027-01-01')).toBe(true);
+    expect(phases.some((p) => p.type === 'definicion' && p.startDate === nextCutPhase().startDate)).toBe(true);
     expect(useAppStore.getState().profile?.onboardingCompleted).toBe(true);
   });
 });

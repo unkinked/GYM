@@ -191,8 +191,9 @@ export const apiClient = {
 
   async explainCoach(input: import('./coach').ExplanationRequest) {
     const { kind, action, outcome, codes, uncertainty } = input;
-    const result = await request<{source: 'local' | 'ai'; explanation: string}>('/coach/ai/explain', {
-      method: 'POST', body: JSON.stringify({ kind, action, outcome, codes, uncertainty, allowedChanges: [] }),
+    const result = await request<{source: 'local' | 'ai'; explanation: string; fallbackReason?: string | null}>('/coach/ai/explain', {
+      // Más que la espera del servidor (30 s como máximo): si no, la app se rinde antes que él
+      timeoutMs: 35000, method: 'POST', body: JSON.stringify({ kind, action, outcome, codes, uncertainty, allowedChanges: [] }),
     });
     return result.data;
   },
@@ -326,6 +327,7 @@ export const apiClient = {
       body: JSON.stringify(payload),
     });
     await storageService.setAuthTokens(res.data);
+    await storageService.setFullResync('pair');
     return res.data;
   },
 
@@ -343,6 +345,8 @@ export const apiClient = {
   async logout(): Promise<void> {
     try {
       await request('/auth/logout', { method: 'POST' });
+    } catch {
+      // PC apagado: el teléfono se desvincula igualmente
     } finally {
       await storageService.setAuthTokens(null);
     }
@@ -544,11 +548,16 @@ export const apiClient = {
     conflictId: string,
     resolution: 'keep_server' | 'use_client' | 'merged',
     data?: Record<string, unknown>,
-  ): Promise<void> {
-    await request(`/sync/conflicts/${conflictId}/resolve`, {
+  ): Promise<Record<string, unknown> | null> {
+    const res = await request<{ record: Record<string, unknown> | null }>(`/sync/conflicts/${conflictId}/resolve`, {
       method: 'POST',
       body: JSON.stringify({ resolution, data }),
     });
+    return res.data.record;
+  },
+
+  async getRecord(resource: string, id: string): Promise<Record<string, unknown>> {
+    return (await request<Record<string, unknown>>(`/${resource}/${id}`, { method: 'GET' })).data;
   },
 
   async previewHevyImport(payload: {

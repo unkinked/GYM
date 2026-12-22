@@ -7,7 +7,9 @@
  *  - Descarta inactivos, excluidos, equipamiento no disponible, ejercicios ya presentes en el día
  *    y, en días ligeros (viernes), impide pasar de no-barra a barra o Smith.
  *  - Ordena candidatos: 'like' primero, 'dislike' sólo si no hay otra opción, empate por menos usado (12 sem) y semilla.
- *  - Proporción exacta: round(totalHuecos × (100 − stablePercent) / 100) elegidos por barajado determinista.
+ *  - Proporción: round(totalHuecos × (100 − stablePercent) / 100) elegidos por barajado determinista.
+ *  - Con parte estable, un hueco no repite cambio hasta que hayan rotado los demás: como mucho la mitad
+ *    de los elegibles por semana, para que las semanas y las variantes sean realmente distintas.
  *  - Fijos, favoritos y primer ejercicio activo de cada sección (principal) nunca rotan.
  *  - Combinados reparten las series originales (4 → 2 + 2), nunca las suman.
  *  - Fecha local del usuario (preferences.timezone, defecto America/Bogota) para semana del ciclo.
@@ -286,6 +288,8 @@ export function rankCandidates(
 /** Genera el ciclo semanal determinista siguiendo las reglas exactas del servidor. */
 export function generateRotationPlanData(input: RotationEngineInput): GeneratedRotationData {
   const cycleUses = new Map<string, number>();
+  /** Semanas en las que ya ha cambiado cada hueco durante el ciclo. */
+  const slotTurns = new Map<string, number>();
   const variablePct = Math.min(100, Math.max(0, 100 - input.stablePercent)) / 100;
   const keepMain = input.keepMainExercises ?? true;
   const allowCombined = input.allowCombined ?? true;
@@ -324,8 +328,16 @@ export function generateRotationPlanData(input: RotationEngineInput): GeneratedR
     });
     if (w === 1) rotatableTotal = eligible.length;
 
-    const target = Math.min(eligible.length, Math.round(allSlots.length * variablePct));
-    const chosen = new Set(shuffle(eligible, rnd).slice(0, target).map((s) => s.routineExerciseId));
+    let selectable = eligible;
+    let target = Math.min(eligible.length, Math.round(allSlots.length * variablePct));
+    if (variablePct < 1) {
+      target = Math.min(target, Math.ceil(eligible.length / 2));
+      selectable = eligible.filter(
+        (s) => (slotTurns.get(s.routineExerciseId) ?? 0) < Math.ceil(w / 2),
+      );
+    }
+    const chosen = new Set(shuffle(selectable, rnd).slice(0, target).map((s) => s.routineExerciseId));
+    chosen.forEach((id) => slotTurns.set(id, (slotTurns.get(id) ?? 0) + 1));
 
     const days = input.days.map((d) => {
       const usedInDay = new Set(d.slots.map((s) => s.exerciseId).filter(Boolean) as string[]);

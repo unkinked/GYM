@@ -57,7 +57,8 @@ import {
   toIsoDate,
   WEEKDAYS_ES,
 } from '@/utils/dates';
-import { formatWeight, formatWeightWithUnit } from '@/utils/weights';
+import { formatRecordValue, recordLabel } from '@/utils/records';
+import { formatWeight, formatWeightWithUnit, fromKg } from '@/utils/weights';
 
 export const HomeScreen: React.FC = () => {
   const { profile, preferences, setTab, pushSubView, dataVersion } = useAppStore();
@@ -519,7 +520,7 @@ export const HomeScreen: React.FC = () => {
             <Scale className="h-4 w-4 text-[var(--tg-accent)]" />
           </div>
           <div className="font-display text-[23px] font-bold text-[var(--tg-text)] tabular-nums mt-1.5">
-            {latestWeight !== null ? formatWeightWithUnit(latestWeight, unit, 1) : 'Sin registro'}
+            {latestWeight !== null ? formatWeightWithUnit(fromKg(latestWeight, unit), unit, 1) : 'Sin registro'}
           </div>
           <div className="text-[11px] font-semibold mt-1 flex items-center gap-1 tabular-nums">
             {weightTrend !== null ? (
@@ -531,7 +532,7 @@ export const HomeScreen: React.FC = () => {
                 )}
                 <span className="text-[var(--tg-text-secondary)]">
                   {weightTrend > 0 ? '+' : ''}
-                  {formatWeight(weightTrend, 1)} kg vs ant.
+                  {formatWeight(fromKg(weightTrend, unit), 1)} {unit} vs ant.
                 </span>
               </>
             ) : (
@@ -637,16 +638,11 @@ export const HomeScreen: React.FC = () => {
                     {exMap.get(pr.exerciseId)?.name ?? 'Ejercicio'}
                   </div>
                   <div className="text-[11px] text-[var(--tg-text-secondary)]">
-                    {pr.recordType === 'est_1rm'
-                      ? '1RM estimado'
-                      : pr.recordType === 'max_weight'
-                        ? 'Peso máximo'
-                        : 'Mejor serie'}{' '}
-                    · {formatShortDateEs(pr.achievedAt)}
+                    {recordLabel(pr.recordType)} · {formatShortDateEs(pr.achievedAt)}
                   </div>
                 </div>
                 <span className="font-display text-[15px] font-bold text-[var(--tg-accent)] tabular-nums shrink-0 ml-2">
-                  {formatWeightWithUnit(pr.value, 'kg', 1)}
+                  {formatRecordValue(pr.recordType, pr.value)}
                 </span>
               </div>
             ))}

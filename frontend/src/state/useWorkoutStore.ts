@@ -46,6 +46,8 @@ interface WorkoutStoreState {
   addExercise: (exerciseId: string) => Promise<void>;
   replaceExercise: (workoutExerciseId: string, newExerciseId: string, note?: string) => Promise<void>;
   removeExercise: (workoutExerciseId: string) => Promise<void>;
+  /** Molestia: se para el ejercicio, pero las series ya hechas se conservan. */
+  stopExerciseForDiscomfort: (workoutExerciseId: string) => Promise<void>;
   updateExerciseNotes: (workoutExerciseId: string, notes: string) => Promise<void>;
   undoLastAction: () => Promise<boolean>;
 
@@ -60,7 +62,7 @@ interface WorkoutStoreState {
   }) => Promise<{ workoutId: string; summary: WorkoutSummary } | null>;
 
   // Temporizador basado en timestamp con soporte de pausa
-  startRestTimer: (seconds: number, exerciseName: string, nextHint?: string) => Promise<void>;
+  startRestTimer: (seconds: number, exerciseName: string, nextHint?: string, setId?: string) => Promise<void>;
   pauseRestTimer: () => Promise<void>;
   resumeRestTimer: () => Promise<void>;
   adjustRestTimer: (deltaSeconds: number) => Promise<void>;
@@ -99,12 +101,11 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
   },
 
   startFromRoutineDay: async (title, routineDayId, routineExercises, prepSeconds = 0) => {
+    if (get().loading) return;
     set({ loading: true });
-    const created = await workoutRepo.startWorkout({
-      title,
-      routineDayId,
-      routineExercises,
-    });
+    const created = await workoutRepo
+      .startWorkout({ title, routineDayId, routineExercises })
+      .finally(() => set({ loading: false }));
     await hapticMedium();
     set({
       activeWorkout: created,
@@ -117,8 +118,9 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
   },
 
   startEmptyWorkout: async (title = 'Entrenamiento libre', prepSeconds = 0) => {
+    if (get().loading) return;
     set({ loading: true });
-    const created = await workoutRepo.startWorkout({ title });
+    const created = await workoutRepo.startWorkout({ title }).finally(() => set({ loading: false }));
     await hapticMedium();
     set({
       activeWorkout: created,
@@ -169,18 +171,11 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
         lastUndo: {
           label: undoLabel,
           undo: async () => {
-            await workoutRepo.updateSet(snap.id, {
-              weightValue: snap.weightValue,
-              weightUnit: snap.weightUnit,
-              weightKg: snap.weightKg,
-              reps: snap.reps,
-              rir: snap.rir,
-              completed: snap.completed,
-              setType: snap.setType,
-              machineLevel: snap.machineLevel,
-              durationSeconds: snap.durationSeconds,
-              notes: snap.notes,
-            });
+            // Sólo lo que cambió esta acción: lo escrito después se conserva
+            const before = Object.fromEntries(
+              (Object.keys(patch) as Array<keyof WorkoutSet>).map((k) => [k, snap[k]]),
+            ) as Partial<WorkoutSet>;
+            await workoutRepo.updateSet(snap.id, before);
             await get().reloadActiveWorkout();
           },
         },
@@ -221,9 +216,10 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
       await hapticSuccess();
       const settings = await storageService.getSettings();
       if (shouldStartTimer && settings.autoStartRestTimer && restSeconds > 0) {
-        await get().startRestTimer(restSeconds, exerciseName, nextHint);
+        await get().startRestTimer(restSeconds, exerciseName, nextHint, setId);
       }
     } else {
+      if (get().restTimer?.setId === setId) await get().skipRestTimer();
       await hapticLight();
     }
   },
@@ -232,7 +228,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
     const active = get().activeWorkout;
     const we = active?.exercises.find((e) => e.id === workoutExerciseId);
     const lastSet = we?.sets[we.sets.length - 1];
-    const created = await workoutRepo.addSet(workoutExerciseId, lastSet);
+    const created = await workoutRepo.addSet(workoutExerciseId, lastSet && { ...lastSet, setType: 'normal' });
     await hapticLight();
     await get().reloadActiveWorkout();
     set({
@@ -338,7 +334,39 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
     const len = get().activeWorkout?.exercises.length ?? 0;
     set((s) => ({
       currentExerciseIndex: Math.min(s.currentExerciseIndex, Math.max(0, len - 1)),
+      lastUndo: {
+        label: 'Ejercicio quitado',
+        undo: async () => {
+          await workoutRepo.restoreWorkoutExercise(workoutExerciseId);
+          await get().reloadActiveWorkout();
+        },
+      },
     }));
+  },
+
+  stopExerciseForDiscomfort: async (workoutExerciseId) => {
+    const we = get().activeWorkout?.exercises.find((e) => e.id === workoutExerciseId);
+    if (!we) return;
+    if (!we.sets.some((s) => s.completed)) {
+      await get().removeExercise(workoutExerciseId);
+      return;
+    }
+    const pending = we.sets.filter((s) => !s.completed);
+    await workoutRepo.updateCoachEntry(workoutExerciseId, { discomfort: true });
+    for (const s of pending) await workoutRepo.deleteSet(s.id);
+    await get().reloadActiveWorkout();
+    set({
+      lastUndo: {
+        label: 'Ejercicio detenido',
+        undo: async () => {
+          await workoutRepo.updateCoachEntry(workoutExerciseId, { discomfort: we.discomfort ?? false });
+          for (const s of pending) {
+            await workoutRepo.updateSet(s.id, { deletedAt: null } as unknown as Partial<WorkoutSet>);
+          }
+          await get().reloadActiveWorkout();
+        },
+      },
+    });
   },
 
   updateExerciseNotes: async (workoutExerciseId, notes) => {
@@ -385,7 +413,9 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
 
   finishWorkout: async (feelings) => {
     const active = get().activeWorkout;
-    if (!active) return null;
+    if (!active || get().loading) return null;
+    set({ loading: true });
+    try {
     await get().skipRestTimer();
     const res = await workoutRepo.finishWorkout(active.workout.id, feelings);
     if (!res) return null;
@@ -410,9 +440,12 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
       restAccumulatedSeconds: 0,
     });
     return { workoutId: res.workout.id, summary: res.summary };
+    } finally {
+      set({ loading: false });
+    }
   },
 
-  startRestTimer: async (seconds, exerciseName, nextHint) => {
+  startRestTimer: async (seconds, exerciseName, nextHint, setId) => {
     const settings = await storageService.getSettings();
     const now = Date.now();
     const targetEndMs = now + seconds * 1000;
@@ -426,6 +459,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
       totalSeconds: seconds,
       exerciseName,
       nextHint,
+      setId,
       soundEnabled: settings.soundEnabled,
       vibrationEnabled: settings.vibrationEnabled,
     };

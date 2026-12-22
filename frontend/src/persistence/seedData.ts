@@ -21,8 +21,8 @@ import { nowIso, generateUUID } from '@/utils/uuid';
 import type { Resource } from '@/types/api';
 
 async function queueTemplate(entity: Resource, rows: {id:string; updatedAt:string}[]) {
-  // Los UUID del catálogo común ya existen en el PC. Enviar solo extensiones locales y la rutina.
-  await db.syncOutbox.bulkPut(rows.filter(row=>/^[123]0000000-0000-4000-8000-/.test(row.id) || entity.startsWith('routine')).map(row => ({
+  // Los UUID del catálogo común ya existen en el PC. Enviar solo extensiones locales, el gimnasio y la rutina.
+  await db.syncOutbox.bulkPut(rows.filter(row=>/^(?:[123]0|4\d)000000-0000-4000-8000-/.test(row.id) || entity.startsWith('routine')).map(row => ({
     opId: generateUUID(), entity, entityId: row.id, baseVersion: null,
     op: 'upsert' as const, data: {...row}, clientUpdatedAt: row.updatedAt,
     attempts: 0, lastError: null, createdAt: row.updatedAt,
@@ -108,6 +108,7 @@ export const SEED_IDS = {
     lbTower15: '41000000-0000-4000-8000-000000000001',
     kgTower5: '41000000-0000-4000-8000-000000000002',
     levels: '41000000-0000-4000-8000-000000000003',
+    kgPerHandle: '41000000-0000-4000-8000-000000000004',
   },
   routinePersonal: '50000000-0000-4000-8000-000000000001',
   days: {
@@ -1445,6 +1446,123 @@ export function buildPersonalRoutineTemplate(ts: string): {
   return { routine, days, exercises };
 }
 
+const PER_HANDLE_MACHINE_ID = '42000000-0000-4000-8000-000000000004';
+
+/** Gimnasio de fábrica. Se envía al PC: las series que usan estas máquinas dependen de que existan allí. */
+function buildDefaultGym(ts: string) {
+  const defaultGym: Gym = {
+    ...base(SEED_IDS.gym, ts),
+    name: 'Mi Gimnasio',
+    notes: 'Configura aquí tus torres de placas, barras y máquinas reales.',
+    isDefault: true,
+  };
+
+  const defaultScales: WeightScale[] = [
+    {
+      ...base(SEED_IDS.scales.lbTower15, ts),
+      name: 'Torre estándar en libras (salto 15 lb)',
+      unit: 'lb',
+      values: [25, 40, 55, 70, 85, 100, 115, 130, 145, 160, 175, 190, 205, 220],
+      secondaryUnit: 'kg',
+      secondaryValues: null,
+    },
+    {
+      ...base(SEED_IDS.scales.kgTower5, ts),
+      name: 'Torre métrica en kilogramos (salto 5 kg)',
+      unit: 'kg',
+      values: [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 100],
+      secondaryUnit: 'lb',
+      secondaryValues: null,
+    },
+    {
+      ...base(SEED_IDS.scales.levels, ts),
+      name: 'Niveles numéricos (1 a 16)',
+      unit: 'level',
+      values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+      secondaryUnit: null,
+      secondaryValues: null,
+    },
+    {
+      ...base(SEED_IDS.scales.kgPerHandle, ts),
+      name: 'Polea por agarradera (1,25 a 48,75 kg)',
+      unit: 'kg',
+      // Columna de 20 placas: la primera marca 1,25 y cada una suma 2,5
+      values: Array.from({ length: 20 }, (_, i) => 1.25 + i * 2.5),
+      secondaryUnit: 'lb',
+      secondaryValues: null,
+    },
+  ];
+
+  const defaultMachines: Machine[] = [
+    {
+      ...base('42000000-0000-4000-8000-000000000001', ts),
+      gymId: defaultGym.id,
+      name: 'Mariposa / Pec Deck',
+      exerciseId: SEED_IDS.exercises.pecDeck,
+      equipmentId: SEED_IDS.equipment.maquina_placas,
+      kind: 'weight_stack',
+      weightScaleId: SEED_IDS.scales.lbTower15,
+      startingResistanceKg: null,
+      resistanceVerified: false,
+      notes: 'Ajusta el asiento a tu altura cómoda.',
+    },
+    {
+      ...base('42000000-0000-4000-8000-000000000002', ts),
+      gymId: defaultGym.id,
+      name: 'Torre de Poleas Alta / Baja',
+      exerciseId: SEED_IDS.exercises.jalonPecho,
+      equipmentId: SEED_IDS.equipment.polea,
+      kind: 'cable',
+      weightScaleId: SEED_IDS.scales.lbTower15,
+      startingResistanceKg: null,
+      resistanceVerified: false,
+      notes: 'Comparte escala en libras con el resto de poleas.',
+    },
+    {
+      ...base('42000000-0000-4000-8000-000000000003', ts),
+      gymId: defaultGym.id,
+      name: 'Extensión de Cuádriceps',
+      exerciseId: SEED_IDS.exercises.extensionCuadriceps,
+      equipmentId: SEED_IDS.equipment.maquina_placas,
+      kind: 'weight_stack',
+      weightScaleId: SEED_IDS.scales.kgTower5,
+      startingResistanceKg: null,
+      resistanceVerified: false,
+      notes: 'Respaldo posición 3.',
+    },
+    {
+      ...base(PER_HANDLE_MACHINE_ID, ts),
+      gymId: defaultGym.id,
+      name: 'Polea con peso por agarradera (kg)',
+      exerciseId: SEED_IDS.exercises.jalonPecho,
+      equipmentId: SEED_IDS.equipment.polea,
+      kind: 'cable',
+      weightScaleId: SEED_IDS.scales.kgPerHandle,
+      startingResistanceKg: null,
+      resistanceVerified: false,
+      notes: 'La etiqueta indica la resistencia de cada agarradera, no la suma de las dos.',
+    },
+  ];
+
+  const defaultBars: Bar[] = [
+    { ...base('43000000-0000-4000-8000-000000000001', ts), gymId: defaultGym.id, name: 'Barra Olímpica 20 kg', weightValue: 20, weightUnit: 'kg' },
+    { ...base('43000000-0000-4000-8000-000000000002', ts), gymId: defaultGym.id, name: 'Barra Olímpica 15 kg', weightValue: 15, weightUnit: 'kg' },
+    { ...base('43000000-0000-4000-8000-000000000003', ts), gymId: defaultGym.id, name: 'Barra Z (10 kg)', weightValue: 10, weightUnit: 'kg' },
+    { ...base('43000000-0000-4000-8000-000000000004', ts), gymId: defaultGym.id, name: 'Barra estándar 45 lb', weightValue: 45, weightUnit: 'lb' },
+  ];
+
+  const defaultPlates: Plate[] = [
+    { ...base('44000000-0000-4000-8000-000000000001', ts), gymId: defaultGym.id, weightValue: 25, weightUnit: 'kg', pairs: 2 },
+    { ...base('44000000-0000-4000-8000-000000000002', ts), gymId: defaultGym.id, weightValue: 20, weightUnit: 'kg', pairs: 4 },
+    { ...base('44000000-0000-4000-8000-000000000003', ts), gymId: defaultGym.id, weightValue: 15, weightUnit: 'kg', pairs: 2 },
+    { ...base('44000000-0000-4000-8000-000000000004', ts), gymId: defaultGym.id, weightValue: 10, weightUnit: 'kg', pairs: 4 },
+    { ...base('44000000-0000-4000-8000-000000000005', ts), gymId: defaultGym.id, weightValue: 5, weightUnit: 'kg', pairs: 4 },
+    { ...base('44000000-0000-4000-8000-000000000006', ts), gymId: defaultGym.id, weightValue: 2.5, weightUnit: 'kg', pairs: 4 },
+    { ...base('44000000-0000-4000-8000-000000000007', ts), gymId: defaultGym.id, weightValue: 1.25, weightUnit: 'kg', pairs: 4 },
+  ];
+  return { gym: defaultGym, scales: defaultScales, machines: defaultMachines, bars: defaultBars, plates: defaultPlates };
+}
+
 /**
  * Inicializa el catálogo base, escalas de ejemplo del gimnasio, preferencias por defecto
  * y clasificación excluida de Farmer Walk sin registrar datos personales ficticios.
@@ -1453,6 +1571,7 @@ export async function ensureSeededDatabase(): Promise<void> {
   const existingVersion = await storageService.getSeedVersion();
   const exerciseCount = await db.exercises.count();
   if (existingVersion === SEED_VERSION && exerciseCount > 0) {
+    await upgradeDefaultGym();
     return;
   }
 
@@ -1524,96 +1643,6 @@ export async function ensureSeededDatabase(): Promise<void> {
     },
   ];
 
-  const defaultGym: Gym = {
-    ...base(SEED_IDS.gym, ts),
-    name: 'Mi Gimnasio',
-    notes: 'Configura aquí tus torres de placas, barras y máquinas reales.',
-    isDefault: true,
-  };
-
-  const defaultScales: WeightScale[] = [
-    {
-      ...base(SEED_IDS.scales.lbTower15, ts),
-      name: 'Torre estándar en libras (salto 15 lb)',
-      unit: 'lb',
-      values: [25, 40, 55, 70, 85, 100, 115, 130, 145, 160, 175, 190, 205, 220],
-      secondaryUnit: 'kg',
-      secondaryValues: null,
-    },
-    {
-      ...base(SEED_IDS.scales.kgTower5, ts),
-      name: 'Torre métrica en kilogramos (salto 5 kg)',
-      unit: 'kg',
-      values: [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 100],
-      secondaryUnit: 'lb',
-      secondaryValues: null,
-    },
-    {
-      ...base(SEED_IDS.scales.levels, ts),
-      name: 'Niveles numéricos (1 a 16)',
-      unit: 'level',
-      values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
-      secondaryUnit: null,
-      secondaryValues: null,
-    },
-  ];
-
-  const defaultMachines: Machine[] = [
-    {
-      ...base('42000000-0000-4000-8000-000000000001', ts),
-      gymId: defaultGym.id,
-      name: 'Mariposa / Pec Deck',
-      exerciseId: SEED_IDS.exercises.pecDeck,
-      equipmentId: SEED_IDS.equipment.maquina_placas,
-      kind: 'weight_stack',
-      weightScaleId: SEED_IDS.scales.lbTower15,
-      startingResistanceKg: null,
-      resistanceVerified: false,
-      notes: 'Ajusta el asiento a tu altura cómoda.',
-    },
-    {
-      ...base('42000000-0000-4000-8000-000000000002', ts),
-      gymId: defaultGym.id,
-      name: 'Torre de Poleas Alta / Baja',
-      exerciseId: SEED_IDS.exercises.jalonPecho,
-      equipmentId: SEED_IDS.equipment.polea,
-      kind: 'cable',
-      weightScaleId: SEED_IDS.scales.lbTower15,
-      startingResistanceKg: null,
-      resistanceVerified: false,
-      notes: 'Comparte escala en libras con el resto de poleas.',
-    },
-    {
-      ...base('42000000-0000-4000-8000-000000000003', ts),
-      gymId: defaultGym.id,
-      name: 'Extensión de Cuádriceps',
-      exerciseId: SEED_IDS.exercises.extensionCuadriceps,
-      equipmentId: SEED_IDS.equipment.maquina_placas,
-      kind: 'weight_stack',
-      weightScaleId: SEED_IDS.scales.kgTower5,
-      startingResistanceKg: null,
-      resistanceVerified: false,
-      notes: 'Respaldo posición 3.',
-    },
-  ];
-
-  const defaultBars: Bar[] = [
-    { ...base('43000000-0000-4000-8000-000000000001', ts), gymId: defaultGym.id, name: 'Barra Olímpica 20 kg', weightValue: 20, weightUnit: 'kg' },
-    { ...base('43000000-0000-4000-8000-000000000002', ts), gymId: defaultGym.id, name: 'Barra Olímpica 15 kg', weightValue: 15, weightUnit: 'kg' },
-    { ...base('43000000-0000-4000-8000-000000000003', ts), gymId: defaultGym.id, name: 'Barra Z (10 kg)', weightValue: 10, weightUnit: 'kg' },
-    { ...base('43000000-0000-4000-8000-000000000004', ts), gymId: defaultGym.id, name: 'Barra estándar 45 lb', weightValue: 45, weightUnit: 'lb' },
-  ];
-
-  const defaultPlates: Plate[] = [
-    { ...base('44000000-0000-4000-8000-000000000001', ts), gymId: defaultGym.id, weightValue: 25, weightUnit: 'kg', pairs: 2 },
-    { ...base('44000000-0000-4000-8000-000000000002', ts), gymId: defaultGym.id, weightValue: 20, weightUnit: 'kg', pairs: 4 },
-    { ...base('44000000-0000-4000-8000-000000000003', ts), gymId: defaultGym.id, weightValue: 15, weightUnit: 'kg', pairs: 2 },
-    { ...base('44000000-0000-4000-8000-000000000004', ts), gymId: defaultGym.id, weightValue: 10, weightUnit: 'kg', pairs: 4 },
-    { ...base('44000000-0000-4000-8000-000000000005', ts), gymId: defaultGym.id, weightValue: 5, weightUnit: 'kg', pairs: 4 },
-    { ...base('44000000-0000-4000-8000-000000000006', ts), gymId: defaultGym.id, weightValue: 2.5, weightUnit: 'kg', pairs: 4 },
-    { ...base('44000000-0000-4000-8000-000000000007', ts), gymId: defaultGym.id, weightValue: 1.25, weightUnit: 'kg', pairs: 4 },
-  ];
-
   await db.transaction(
     'rw',
     [
@@ -1649,14 +1678,16 @@ export async function ensureSeededDatabase(): Promise<void> {
         await db.preferences.put(defaultPreferences);
       }
       if ((await db.gyms.count()) === 0) {
-        await db.gyms.put(defaultGym);
-        await db.weightScales.bulkPut(defaultScales);
-        await db.machines.bulkPut(defaultMachines);
-        await db.bars.bulkPut(defaultBars);
-        await db.plates.bulkPut(defaultPlates);
+        const gym = buildDefaultGym(ts);
+        await db.gyms.put(gym.gym);
+        await db.weightScales.bulkPut(gym.scales);
+        await db.machines.bulkPut(gym.machines);
+        await db.bars.bulkPut(gym.bars);
+        await db.plates.bulkPut(gym.plates);
+        await queueDefaultGym();
         await db.localDumbbellRacks.put({
           id: '45000000-0000-4000-8000-000000000001',
-          gymId: defaultGym.id,
+          gymId: SEED_IDS.gym,
           unit: 'kg',
           values: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 40],
           updatedAt: ts,
@@ -1666,6 +1697,32 @@ export async function ensureSeededDatabase(): Promise<void> {
   );
 
   await storageService.setSeedVersion(SEED_VERSION);
+}
+
+/** Pone en cola las filas de fábrica del gimnasio que sigan en uso. */
+async function queueDefaultGym(): Promise<void> {
+  const tables = [
+    ['gyms', db.gyms], ['weight-scales', db.weightScales], ['machines', db.machines], ['bars', db.bars], ['plates', db.plates],
+  ] as const;
+  for (const [entity, table] of tables) {
+    const rows: { id: string; updatedAt: string; deletedAt: string | null }[] = await table.toArray();
+    await queueTemplate(entity, rows.filter((r) => !r.deletedAt));
+  }
+}
+
+/**
+ * Instalaciones anteriores: añade la polea con peso por agarradera y envía al PC el gimnasio de fábrica,
+ * que antes nunca salía del teléfono. Sólo se ejecuta una vez (la escala queda guardada aunque se borre).
+ */
+async function upgradeDefaultGym(): Promise<void> {
+  await db.transaction('rw', [db.gyms, db.weightScales, db.machines, db.bars, db.plates, db.syncOutbox], async () => {
+    if (await db.weightScales.get(SEED_IDS.scales.kgPerHandle)) return;
+    const gym = buildDefaultGym(nowIso());
+    const ownGym = (await db.gyms.toArray()).find((g) => !g.deletedAt);
+    await db.weightScales.put(gym.scales.find((x) => x.id === SEED_IDS.scales.kgPerHandle)!);
+    await db.machines.put({ ...gym.machines.find((x) => x.id === PER_HANDLE_MACHINE_ID)!, gymId: ownGym?.id ?? null });
+    await queueDefaultGym();
+  });
 }
 
 /**

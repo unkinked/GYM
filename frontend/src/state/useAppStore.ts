@@ -60,6 +60,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     await ensureSeededDatabase();
     await syncEngine.init();
 
+    syncEngine.onRemoteChanges = () => {
+      void get().refreshProfile(); // también avisa a las pantallas con dataVersion
+    };
     syncEngine.subscribe((info) => {
       set({
         syncState: info.state,

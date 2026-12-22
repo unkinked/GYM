@@ -21,6 +21,7 @@ import { Input } from '@/design-system/Input';
 import { SyncBadge } from '@/components/SyncBadge';
 import { profileRepo } from '@/repositories/profileRepo';
 import { useAppStore } from '@/state/useAppStore';
+import { heightFeedback, parseHeightCm } from '@/utils/numbers';
 
 export const ProfileScreen: React.FC = () => {
   const { profile, refreshProfile, pushSubView, showToast } = useAppStore();
@@ -32,18 +33,26 @@ export const ProfileScreen: React.FC = () => {
   const [freq, setFreq] = useState(String(profile?.weeklyFrequency ?? 5));
 
   useEffect(() => {
+    // Un cambio llegado del PC no debe borrar lo que se está escribiendo
+    if (editOpen) return;
     setName(profile?.name ?? '');
     setHeightCm(profile?.heightCm ? String(profile.heightCm) : '');
     setGoal(profile?.goal ?? 'hipertrofia');
     setFreq(String(profile?.weeklyFrequency ?? 5));
-  }, [profile]);
+  }, [profile, editOpen]);
+
+  const height = parseHeightCm(heightCm);
+  const days = freq ? Number(freq) : null;
+  const freqError =
+    days !== null && (!Number.isInteger(days) || days < 1 || days > 7) ? 'Entre 1 y 7 días.' : undefined;
 
   const handleSaveProfile = async () => {
+    if (!height.ok || freqError) return;
     await profileRepo.saveProfile({
       name: name.trim() || null,
-      heightCm: heightCm ? Number(heightCm) : null,
+      heightCm: height.cm,
       goal,
-      weeklyFrequency: freq ? Number(freq) : null,
+      weeklyFrequency: days,
     });
     await refreshProfile();
     setEditOpen(false);
@@ -168,15 +177,26 @@ export const ProfileScreen: React.FC = () => {
         onClose={() => setEditOpen(false)}
         title="Editar perfil"
         footer={
-          <Button fullWidth size="lg" onClick={() => void handleSaveProfile()}>
+          <Button
+            fullWidth
+            size="lg"
+            disabled={!height.ok || Boolean(freqError)}
+            onClick={() => void handleSaveProfile()}
+          >
             Guardar cambios
           </Button>
         }
       >
         <div className="space-y-3">
           <Input label="Nombre" value={name} onChange={(e) => setName(e.target.value)} />
-          <Input label="Altura (cm)" type="number" inputMode="decimal" value={heightCm} onChange={(e) => setHeightCm(e.target.value)} />
-          <Input label="Días por semana" type="number" inputMode="numeric" value={freq} onChange={(e) => setFreq(e.target.value)} />
+          <Input
+            label="Altura (cm)"
+            inputMode="decimal"
+            value={heightCm}
+            onChange={(e) => setHeightCm(e.target.value)}
+            {...heightFeedback(heightCm)}
+          />
+          <Input label="Días por semana" type="number" inputMode="numeric" error={freqError} value={freq} onChange={(e) => setFreq(e.target.value)} />
           <label className="flex flex-col gap-1.5 text-[13px] font-semibold text-[var(--tg-text)]">
             Objetivo principal
             <select

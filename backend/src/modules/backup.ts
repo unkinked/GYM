@@ -7,7 +7,7 @@
  *   manifest.json    versión de esquema, recuentos, sha256 y tamaño de cada archivo, integrity_check
  * Formato antiguo (archivo suelto true-gym-<fecha>.db): se sigue listando, verificando y restaurando.
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -32,6 +32,8 @@ export interface BackupInfo {
   createdAt: string;
   label: string | null;
   hasPhotos: boolean;
+  /** Copia incompleta o ilegible (p. ej. corte de luz al escribirla): se lista, pero nunca cuenta como copia válida. */
+  damaged: boolean;
 }
 
 const NAME_RE = /^true-gym-[0-9TZ-]+(-[a-z0-9-]{1,40})?(\.db)?$/;
@@ -49,6 +51,34 @@ function walk(dir: string): string[] {
     else if (e.isFile()) out.push(p);
   }
   return out;
+}
+function hasSqliteHeader(file: string): boolean {
+  try {
+    const head = Buffer.alloc(16);
+    const fd = openSync(file, 'r');
+    try { readSync(fd, head, 0, 16, 0); } finally { closeSync(fd); }
+    return head.toString('latin1') === 'SQLite format 3\0';
+  } catch {
+    return false;
+  }
+}
+/** Manifiesto de una copia, o null si falta, está truncado o no tiene el formato esperado. */
+function readManifest(dir: string): BackupManifest | null {
+  try {
+    const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as BackupManifest;
+    return Array.isArray(m.files) && Number.isFinite(Date.parse(m.createdAt)) ? m : null;
+  } catch {
+    return null;
+  }
+}
+/** Comprobación barata para listar (la completa, con sha256, es verifyBackup). */
+function looksComplete(dir: string, m: BackupManifest): boolean {
+  try {
+    return m.integrity === 'ok' && hasSqliteHeader(join(dir, 'true-gym.db'))
+      && m.files.every((f) => statSync(join(dir, ...f.path.split('/'))).size === f.sizeBytes);
+  } catch {
+    return false;
+  }
 }
 function dirSize(dir: string): number {
   return walk(dir).reduce((a, f) => a + statSync(f).size, 0);
@@ -105,7 +135,7 @@ export function createBackup(db: DB, dir: string, opts: { photosDir?: string | n
   const files = walk(target).map((f) => ({ path: relative(target, f).split(sep).join('/'), sizeBytes: statSync(f).size, sha256: sha256File(f) }));
   const manifest: BackupManifest = { format: 'true-gym-backup', formatVersion: 1, createdAt, label, schemaVersion, integrity, counts, files };
   writeFileSync(join(target, 'manifest.json'), JSON.stringify(manifest, null, 2));
-  return { name, path: target, kind: 'directory', sizeBytes: dirSize(target), createdAt, label, hasPhotos: files.some((f) => f.path.startsWith('photos/')), manifest };
+  return { name, path: target, kind: 'directory', sizeBytes: dirSize(target), createdAt, label, hasPhotos: files.some((f) => f.path.startsWith('photos/')), damaged: integrity !== 'ok', manifest };
 }
 
 export function listBackups(dir: string): BackupInfo[] {
@@ -115,11 +145,14 @@ export function listBackups(dir: string): BackupInfo[] {
   for (const e of readdirSync(abs, { withFileTypes: true })) {
     if (!NAME_RE.test(e.name)) continue;
     const p = join(abs, e.name);
-    if (e.isDirectory() && existsSync(join(p, 'manifest.json'))) {
-      const m = JSON.parse(readFileSync(join(p, 'manifest.json'), 'utf8')) as BackupManifest;
-      out.push({ name: e.name, path: p, kind: 'directory', sizeBytes: dirSize(p), createdAt: m.createdAt, label: m.label, hasPhotos: m.files.some((f) => f.path.startsWith('photos/')) });
+    if (e.isDirectory()) {
+      const m = readManifest(p);
+      out.push({
+        name: e.name, path: p, kind: 'directory', sizeBytes: dirSize(p), createdAt: m?.createdAt ?? statSync(p).mtime.toISOString(), label: m?.label ?? null,
+        hasPhotos: m ? m.files.some((f) => f.path.startsWith('photos/')) : existsSync(join(p, 'photos')), damaged: !m || !looksComplete(p, m),
+      });
     } else if (e.isFile() && e.name.endsWith('.db')) {
-      out.push({ name: e.name, path: p, kind: 'legacy_file', sizeBytes: statSync(p).size, createdAt: statSync(p).mtime.toISOString(), label: null, hasPhotos: false });
+      out.push({ name: e.name, path: p, kind: 'legacy_file', sizeBytes: statSync(p).size, createdAt: statSync(p).mtime.toISOString(), label: null, hasPhotos: false, damaged: !hasSqliteHeader(p) });
     }
   }
   return out.sort((a, b) => b.name.localeCompare(a.name));
@@ -137,11 +170,18 @@ export function verifyBackup(info: BackupInfo): VerifyResult {
   const problems: string[] = [];
   const dbFile = info.kind === 'directory' ? join(info.path, 'true-gym.db') : info.path;
   if (!existsSync(dbFile)) return { name: info.name, ok: false, integrity: 'missing', schemaVersion: 0, counts: {}, problems: ['Falta true-gym.db'] };
-  const { integrity, schemaVersion, counts } = integrityOf(dbFile);
+  let check: ReturnType<typeof integrityOf>;
+  try {
+    check = integrityOf(dbFile);
+  } catch (e) {
+    return { name: info.name, ok: false, integrity: 'unreadable', schemaVersion: 0, counts: {}, problems: [`Copia dañada: no se puede leer true-gym.db (${(e as Error).message})`] };
+  }
+  const { integrity, schemaVersion, counts } = check;
   if (integrity !== 'ok') problems.push(`integrity_check: ${integrity}`);
   if (info.kind === 'directory') {
-    const m = JSON.parse(readFileSync(join(info.path, 'manifest.json'), 'utf8')) as BackupManifest;
-    for (const f of m.files) {
+    const m = readManifest(info.path);
+    if (!m) problems.push('Copia dañada: falta manifest.json o no se puede leer');
+    for (const f of m?.files ?? []) {
       const p = join(info.path, ...f.path.split('/'));
       if (!existsSync(p)) problems.push(`Falta ${f.path}`);
       else if (sha256File(p) !== f.sha256) problems.push(`sha256 distinto en ${f.path}`);
@@ -150,10 +190,27 @@ export function verifyBackup(info: BackupInfo): VerifyResult {
   return { name: info.name, ok: problems.length === 0, integrity, schemaVersion, counts, problems };
 }
 
-/** Rota copias antiguas conservando las N más recientes (sólo elementos con el patrón de este módulo). */
+/** Clase de retención: las copias de una clase nunca expulsan a las de otra. */
+function retentionClass(b: BackupInfo): string {
+  if (b.kind === 'legacy_file') return 'legacy';
+  if (b.label === 'auto') return 'auto';
+  return b.label?.startsWith('pre-') ? 'previa' : 'manual';
+}
+
+/**
+ * Rota copias antiguas conservando las N válidas más recientes DE CADA CLASE (sólo elementos con el patrón de este módulo).
+ * Las dañadas no cuentan; se eliminan cuando ya hay N válidas más recientes que ellas.
+ */
 export function pruneBackups(dir: string, keep: number): number {
+  const max = Math.max(1, keep);
+  const kept = new Map<string, number>();
+  let good = 0;
   let n = 0;
-  for (const b of listBackups(dir).slice(Math.max(1, keep))) {
+  for (const b of listBackups(dir)) { // de la más reciente a la más antigua
+    const cls = retentionClass(b);
+    const newer = b.damaged ? good : kept.get(cls) ?? 0;
+    if (!b.damaged) { good++; kept.set(cls, newer + 1); }
+    if (newer < max) continue;
     rmSync(b.path, { recursive: b.kind === 'directory', force: false });
     n++;
   }
@@ -164,9 +221,9 @@ let schedulerHours = 0;
 let schedulerDir: string | null = null;
 let schedulerStart = 0;
 let startupDelay = 0;
-/** Fecha de la copia más reciente en disco (de cualquier tipo: automática, manual, pre-migración…). */
+/** Fecha de la copia válida más reciente en disco (de cualquier tipo: automática, manual, pre-migración…). */
 function lastBackupMs(dir: string): number | null {
-  const times = listBackups(dir).map((b) => Date.parse(b.createdAt)).filter((t) => Number.isFinite(t));
+  const times = listBackups(dir).filter((b) => !b.damaged).map((b) => Date.parse(b.createdAt)).filter((t) => Number.isFinite(t));
   return times.length ? Math.max(...times) : null;
 }
 /** Momento en que toca la próxima copia: intervalo desde la última copia real; si ya pasó, poco después de arrancar. */
@@ -203,15 +260,15 @@ export function startBackupScheduler(
   let running = false;
   const tick = (): boolean => {
     if (running || !(cfg.intervalHours > 0)) return false;
-    const due = dueMs();
-    if (due === null || now() < due) return false;
     running = true;
     try {
+      const due = dueMs();
+      if (due === null || now() < due) return false;
       const b = createBackup(db, cfg.dir, { photosDir: cfg.photosDir, label: 'auto', serverDir: cfg.serverDir ?? null });
       const info = resolveBackup(cfg.dir, b.name);
       const v = info ? verifyBackup(info) : null;
-      const pruned = pruneBackups(cfg.dir, cfg.keep);
-      if (v?.ok) log(`Copia automática creada y verificada (${b.name}, integridad ${v.integrity}); ${pruned} antiguas eliminadas`);
+      // Sólo se rota si la nueva es buena: una copia fallida no debe expulsar a una válida
+      if (v?.ok) log(`Copia automática creada y verificada (${b.name}, integridad ${v.integrity}); ${pruneBackups(cfg.dir, cfg.keep)} antiguas eliminadas`);
       else log(`ATENCIÓN: la copia automática ${b.name} no superó la verificación: ${(v?.problems ?? ['sin datos']).join('; ')}`);
       return true;
     } catch (e) {

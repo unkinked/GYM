@@ -8,20 +8,27 @@ import {
   RotateCcw,
   Upload,
 } from 'lucide-react';
-import type { ImportIssue, ImportPreview, Workout, WorkoutExercise, WorkoutSet } from '@/types/api';
+import type { Exercise, ImportIssue, ImportPreview } from '@/types/api';
+import { useConfirm } from '@/components/useConfirm';
 import { Badge } from '@/design-system/Badge';
 import { Button } from '@/design-system/Button';
 import { Card } from '@/design-system/Card';
 import { db } from '@/persistence/db';
 import { catalogRepo } from '@/repositories/catalogRepo';
-import { profileRepo } from '@/repositories/profileRepo';
-import { upsertSynced } from '@/repositories/baseRepo';
-import { apiClient } from '@/services/apiClient';
+import { hevyImportRepo } from '@/repositories/hevyImportRepo';
+import { apiClient, ApiClientError } from '@/services/apiClient';
 import { storageService } from '@/services/storageService';
+import { syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/state/useAppStore';
-import { analyzeHevyCsvLocally, parseHevyDate, type LocalHevyAnalysis } from '@/utils/csv';
-import { lbToKg } from '@/utils/weights';
-import { generateUUID } from '@/utils/uuid';
+import {
+  analyzeHevyCsvLocally,
+  hevyDates,
+  inferDateOrder,
+  similarExercises,
+  withIsoDates,
+  type DateOrder,
+  type LocalHevyAnalysis,
+} from '@/utils/csv';
 
 type ImportStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
@@ -29,11 +36,74 @@ const STEP_TITLES: Record<ImportStep, string> = {
   1: 'Seleccionar archivos CSV',
   2: 'Analizando historial',
   3: 'Resumen del análisis',
-  4: 'Revisar posibles duplicados',
+  4: 'Revisar ejercicios y duplicados',
   5: 'Revisar unidades dudosas',
   6: 'Revisar pesos atípicos',
   7: 'Confirmar importación',
   8: 'Importación completada',
+};
+
+type Resolution = ImportIssue['resolution'];
+const NEW_EXERCISE = '';
+
+/** Series dudosas agrupadas por ejercicio: se resuelven todas juntas o una a una. */
+const IssueGroups: React.FC<{
+  issues: ImportIssue[];
+  options: Array<{ value: Resolution; label: string }>;
+  resolutions: Record<string, Resolution>;
+  onResolve: (ids: string[], value: Resolution) => void;
+}> = ({ issues, options, resolutions, onResolve }) => {
+  const groups = new Map<string, ImportIssue[]>();
+  for (const iss of issues) {
+    const key = iss.exerciseName ?? 'Otros';
+    groups.set(key, [...(groups.get(key) ?? []), iss]);
+  }
+  const choices = (ids: string[]) => (
+    <div className="flex gap-1.5">
+      {options.map((o) => {
+        const selected = ids.every((id) => resolutions[id] === o.value);
+        return (
+          <Button
+            key={o.value}
+            className="flex-1 px-2 text-[12px]"
+            aria-pressed={selected}
+            variant={selected ? (o.value === 'reject' ? 'danger' : 'primary') : 'secondary'}
+            onClick={() => onResolve(ids, o.value)}
+          >
+            {o.label}
+          </Button>
+        );
+      })}
+    </div>
+  );
+  return (
+    <>
+      {[...groups].map(([name, list]) => (
+        <Card key={name} padding="sm" className="space-y-2">
+          <div className="flex items-start gap-2 text-[13px] text-[#F5F7FA]">
+            <AlertTriangle className="h-4 w-4 text-[#FFB454] shrink-0 mt-0.5" />
+            <span>{list.length === 1 ? list[0].message : `${name}: ${list.length} series por revisar`}</span>
+          </div>
+          {choices(list.map((i) => i.id))}
+          {list.length > 1 && (
+            <details>
+              <summary className="min-h-11 flex items-center text-[12px] font-bold text-[#C2FF47] cursor-pointer">
+                Ver y decidir serie por serie
+              </summary>
+              <div className="space-y-3 pt-1">
+                {list.map((iss) => (
+                  <div key={iss.id} className="space-y-1.5">
+                    <p className="text-[12px] text-[#98A2B3]">{iss.message}</p>
+                    {choices([iss.id])}
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+        </Card>
+      ))}
+    </>
+  );
 };
 
 export const HevyImportScreen: React.FC = () => {
@@ -56,7 +126,16 @@ export const HevyImportScreen: React.FC = () => {
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [localAnalysis, setLocalAnalysis] = useState<LocalHevyAnalysis | null>(null);
   const [usedBackend, setUsedBackend] = useState(false);
-  const [resolutions, setResolutions] = useState<Record<string, ImportIssue['resolution']>>({});
+  const [resolutions, setResolutions] = useState<Record<string, Resolution>>({});
+  const [catalog, setCatalog] = useState<Exercise[]>([]);
+  /** Ejercicio de Hevy → id en la app ('' = crear uno nuevo). */
+  const [mapping, setMapping] = useState<Record<string, string>>({});
+  /** Fecha de ejemplo cuando el archivo no permite saber si es día/mes o mes/día. */
+  const [ambiguousDate, setAmbiguousDate] = useState<string | null>(null);
+  const [counts, setCounts] = useState({ existing: 0, deleted: 0 });
+  const [includeDeleted, setIncludeDeleted] = useState(false);
+  const [skipped, setSkipped] = useState(0);
+  const { ask, dialog } = useConfirm();
   const [committing, setCommitting] = useState(false);
   const [importedIds, setImportedIds] = useState<{ workouts: string[]; measurements: string[] }>({
     workouts: [],
@@ -80,46 +159,60 @@ export const HevyImportScreen: React.FC = () => {
     reader.readAsText(file, 'utf-8');
   };
 
-  const handleAnalyze = async () => {
+  const handleAnalyze = async (chosenOrder?: DateOrder) => {
     if (!workoutCsv && !measurementCsv) {
       showToast('Selecciona al menos workout_data.csv o measurement_data.csv.', 'warning');
       return;
     }
+    const dates = hevyDates(workoutCsv, measurementCsv);
+    const order = chosenOrder ?? inferDateOrder(dates);
+    if (order === 'ask') {
+      setAmbiguousDate(dates.find((d) => inferDateOrder([d]) === 'ask') ?? dates[0]);
+      return;
+    }
+    setAmbiguousDate(null);
     setStep(2);
 
-    const tokens = await storageService.getAuthTokens();
-    if (tokens) {
+    const exercises = await catalogRepo.listExercises();
+    setCatalog([...exercises].sort((a, b) => a.name.localeCompare(b.name, 'es')));
+
+    const start = (next: ImportPreview, fromServer: boolean) => {
+      setPreview(next);
+      setUsedBackend(fromServer);
+      setMapping(
+        Object.fromEntries(next.exercises.map((e) => [e.hevyName, e.suggestedExerciseId ?? NEW_EXERCISE])),
+      );
+      setResolutions(Object.fromEntries(next.issues.map((iss) => [iss.id, iss.resolution])));
+      setIncludeDeleted(false);
+      setStep(3);
+    };
+
+    if (workoutCsv && (await storageService.getAuthTokens())) {
       try {
         const res = await apiClient.previewHevyImport({
-          workoutCsv: workoutCsv ?? undefined,
-          measurementCsv: measurementCsv ?? undefined,
-          fileName: workoutFileName ?? measurementFileName ?? 'hevy_import.csv',
+          workoutCsv: withIsoDates(workoutCsv, order),
+          measurementCsv: measurementCsv ? withIsoDates(measurementCsv, order) : undefined,
+          fileName: workoutFileName ?? 'hevy_import.csv',
         });
-        setPreview(res);
-        setUsedBackend(true);
-        const initRes: Record<string, ImportIssue['resolution']> = {};
-        res.issues.forEach((iss) => {
-          initRes[iss.id] = iss.resolution;
-        });
-        setResolutions(initRes);
-        setStep(3);
+        setLocalAnalysis(null);
+        setCounts({ existing: 0, deleted: 0 });
+        start(res, true);
         return;
-      } catch {
+      } catch (err) {
+        if (err instanceof ApiClientError && err.code === 'DUPLICATE_IMPORT') {
+          showToast('Este archivo ya se importó en tu PC. Sincroniza para ver ese historial aquí.', 'warning');
+          setStep(1);
+          return;
+        }
         // Fallback automático a analizador local offline si el PC no responde
       }
     }
 
-    const exercises = await catalogRepo.listExercises();
-    const analyzed = analyzeHevyCsvLocally(workoutCsv, measurementCsv, exercises);
+    const analyzed = analyzeHevyCsvLocally(workoutCsv, measurementCsv, exercises, order);
+    const { existing, deleted } = await hevyImportRepo.classify(analyzed.sessions);
     setLocalAnalysis(analyzed);
-    setPreview(analyzed.preview);
-    setUsedBackend(false);
-    const initRes: Record<string, ImportIssue['resolution']> = {};
-    analyzed.preview.issues.forEach((iss) => {
-      initRes[iss.id] = iss.resolution;
-    });
-    setResolutions(initRes);
-    setStep(3);
+    setCounts({ existing: existing.length, deleted: deleted.length });
+    start(analyzed.preview, false);
   };
 
   const handleCommit = async () => {
@@ -127,230 +220,65 @@ export const HevyImportScreen: React.FC = () => {
     setCommitting(true);
     try {
       if (usedBackend) {
-        await apiClient.updateHevyMapping(preview.id, { issueResolutions: resolutions });
+        const changed = preview.exercises.filter(
+          (e) => mapping[e.hevyName] && mapping[e.hevyName] !== e.suggestedExerciseId,
+        );
+        await apiClient.updateHevyMapping(preview.id, {
+          issueResolutions: resolutions,
+          exerciseMapping: Object.fromEntries(changed.map((e) => [e.hevyName, mapping[e.hevyName]])),
+        });
         const committed = await apiClient.commitHevyImport(preview.id);
         setPreview(committed);
+        await syncEngine.syncNow();
         bumpDataVersion();
         setStep(8);
         showToast('Importación confirmada en el servidor.', 'success');
         return;
       }
+      if (!localAnalysis) return;
 
-      // Importación local offline-first
-      const createdWorkouts: string[] = [];
-      const createdMeasurements: string[] = [];
-
-      if (localAnalysis) {
-        const exercises = await catalogRepo.listExercises();
-        const exById = new Map(exercises.map((e) => [e.id, e]));
-        const suggestedMap = new Map(
-          preview.exercises.map((e) => [e.hevyName, e.suggestedExerciseId]),
-        );
-
-        // Agrupar filas por sesión (title + start_time)
-        const grouped = new Map<string, Array<{ row: Record<string, string>; rowNum: number }>>();
-        localAnalysis.workoutRows.forEach((row, i) => {
-          const key = `${row.title || 'Entrenamiento'}__${row.start_time || ''}`;
-          const list = grouped.get(key) ?? [];
-          list.push({ row, rowNum: i + 2 });
-          grouped.set(key, list);
-        });
-
-        for (const [, rows] of grouped.entries()) {
-          const first = rows[0].row;
-          const startedAt = parseHevyDate(first.start_time || '');
-          const endedAt = first.end_time ? parseHevyDate(first.end_time) : startedAt;
-          const durationSeconds = Math.max(
-            60,
-            Math.floor((new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 1000),
-          );
-
-          const workoutId = generateUUID();
-          let completedSets = 0;
-          let totalReps = 0;
-          let validVolumeKg = 0;
-
-          const exOrder: string[] = [];
-          const byExName = new Map<string, Array<{ row: Record<string, string>; rowNum: number }>>();
-          for (const item of rows) {
-            const name = item.row.exercise_title || 'Ejercicio';
-            if (!byExName.has(name)) exOrder.push(name);
-            const arr = byExName.get(name) ?? [];
-            arr.push(item);
-            byExName.set(name, arr);
-          }
-
-          for (let exIdx = 0; exIdx < exOrder.length; exIdx++) {
-            const hevyName = exOrder[exIdx];
-            let exerciseId = suggestedMap.get(hevyName) ?? null;
-            if (!exerciseId || !exById.has(exerciseId)) {
-              const created = await catalogRepo.createCustomExercise({
-                name: hevyName,
-                primaryMuscleId: null,
-                equipmentId: null,
-                loadType: 'external',
-                weightEntryMode: 'total',
-              });
-              exerciseId = created.id;
-              exById.set(created.id, created);
-              suggestedMap.set(hevyName, created.id);
-            }
-
-            const we = await upsertSynced<WorkoutExercise>(
-              db.workoutExercises,
-              'workoutExercises',
-              'workout-exercises',
-              {
-                workoutId,
-                exerciseId,
-                routineExerciseId: null,
-                position: exIdx,
-                supersetGroup: null,
-                machineId: null,
-                notes: null,
-              },
-            );
-
-            const exRows = byExName.get(hevyName) ?? [];
-            for (let sIdx = 0; sIdx < exRows.length; sIdx++) {
-              const { row, rowNum } = exRows[sIdx];
-              const issueUnit = resolutions[`unit-${rowNum}`];
-              const issueOutlier = resolutions[`outlier-${rowNum}`];
-              if (issueUnit === 'reject' || issueOutlier === 'reject') continue;
-
-              const rawWeight = row.weight_kg ? Number(row.weight_kg) : null;
-              const isLb = issueUnit === 'as_lb';
-              const weightUnit = isLb ? 'lb' : 'kg';
-              const weightKg =
-                rawWeight !== null && Number.isFinite(rawWeight)
-                  ? isLb
-                    ? lbToKg(rawWeight)
-                    : rawWeight
-                  : null;
-              const reps = row.reps ? Number(row.reps) : null;
-
-              completedSets++;
-              totalReps += reps ?? 0;
-              if (weightKg && reps) validVolumeKg += weightKg * reps;
-
-              await upsertSynced<WorkoutSet>(db.workoutSets, 'workoutSets', 'workout-sets', {
-                workoutExerciseId: we.id,
-                position: sIdx,
-                setType: row.set_type === 'warmup' ? 'warmup' : 'normal',
-                weightValue: rawWeight,
-                weightUnit,
-                weightKg,
-                weightEntryMode: 'total',
-                loadType: 'external',
-                machineLevel: null,
-                bodyweightKg: null,
-                assistKg: null,
-                addedKg: null,
-                effectiveLoadKg: weightKg,
-                reps,
-                durationSeconds: row.duration_seconds ? Number(row.duration_seconds) : null,
-                distanceMeters: row.distance_km ? Number(row.distance_km) * 1000 : null,
-                rir: null,
-                rpe: row.rpe ? Number(row.rpe) : null,
-                completed: true,
-                verificationStatus: 'verified',
-                source: 'hevy_import',
-                notes: row.exercise_notes || null,
-              });
-            }
-          }
-
-          await upsertSynced<Workout>(db.workouts, 'workouts', 'workouts', {
-            id: workoutId,
-            routineDayId: null,
-            title: first.title || 'Entrenamiento Hevy',
-            status: 'finished',
-            startedAt,
-            endedAt,
-            pausedSeconds: 0,
-            pausedAt: null,
-            energy: null,
-            fatigue: null,
-            difficulty: null,
-            notes: first.description || null,
-            source: 'hevy_import',
-            importId: preview.id,
-            summary: {
-              durationSeconds,
-              completedSets,
-              totalReps,
-              validVolumeKg: Number(validVolumeKg.toFixed(2)),
-              exercisesCompleted: exOrder.length,
-              failedAttempts: 0,
-              skippedSets: 0,
-              excludedFromStats: 0,
-              newRecords: [],
-              comparison: null,
-              routineCompliance: null,
-              feelings: { energy: null, fatigue: null, difficulty: null },
-            },
-          });
-          createdWorkouts.push(workoutId);
-        }
-
-        // Importar mediciones corporales
-        for (const row of localAnalysis.measurementRows) {
-          const m = await profileRepo.addMeasurement({
-            measuredAt: parseHevyDate(row.date || ''),
-            weightKg: row.weight_kg ? Number(row.weight_kg) : null,
-            bodyFatPercent: row.fat_percent ? Number(row.fat_percent) : null,
-            neckCm: row.neck_cm ? Number(row.neck_cm) : null,
-            shouldersCm: row.shoulder_cm ? Number(row.shoulder_cm) : null,
-            chestCm: row.chest_cm ? Number(row.chest_cm) : null,
-            armLeftCm: row.left_bicep_cm ? Number(row.left_bicep_cm) : null,
-            armRightCm: row.right_bicep_cm ? Number(row.right_bicep_cm) : null,
-            forearmLeftCm: row.left_forearm_cm ? Number(row.left_forearm_cm) : null,
-            forearmRightCm: row.right_forearm_cm ? Number(row.right_forearm_cm) : null,
-            abdomenCm: row.abdomen_cm ? Number(row.abdomen_cm) : null,
-            waistCm: row.waist_cm ? Number(row.waist_cm) : null,
-            hipsCm: row.hips_cm ? Number(row.hips_cm) : null,
-            thighLeftCm: row.left_thigh_cm ? Number(row.left_thigh_cm) : null,
-            thighRightCm: row.right_thigh_cm ? Number(row.right_thigh_cm) : null,
-            calfLeftCm: row.left_calf_cm ? Number(row.left_calf_cm) : null,
-            calfRightCm: row.right_calf_cm ? Number(row.right_calf_cm) : null,
-            source: 'hevy_import',
-            notes: 'Importado desde Hevy CSV',
-          });
-          createdMeasurements.push(m.id);
-        }
-      }
-
-      setImportedIds({ workouts: createdWorkouts, measurements: createdMeasurements });
+      const result = await hevyImportRepo.commit(localAnalysis, { mapping, resolutions, includeDeleted });
+      setImportedIds({ workouts: result.workouts, measurements: result.measurements });
+      setSkipped(result.skippedWorkouts + result.skippedMeasurements);
       bumpDataVersion();
       setStep(8);
       showToast('Datos de Hevy importados localmente.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo completar la importación.', 'error');
     } finally {
       setCommitting(false);
     }
   };
 
   const handleUndoImport = async () => {
-    if (usedBackend && preview) {
-      await apiClient.undoHevyImport(preview.id);
-    } else {
-      for (const wid of importedIds.workouts) {
-        const w = await db.workouts.get(wid);
-        if (w) await db.workouts.update(wid, { deletedAt: new Date().toISOString() });
+    try {
+      if (usedBackend && preview) {
+        await apiClient.undoHevyImport(preview.id);
+        await syncEngine.syncNow();
+      } else {
+        await hevyImportRepo.undo(importedIds);
       }
-      for (const mid of importedIds.measurements) {
-        await profileRepo.deleteMeasurement(mid);
-      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo deshacer la importación.', 'error');
+      return;
     }
     bumpDataVersion();
     showToast('Importación deshecha correctamente.', 'info');
     setStep(1);
   };
 
+  const resolveIssues = (ids: string[], value: Resolution) =>
+    setResolutions((r) => ({ ...r, ...Object.fromEntries(ids.map((id) => [id, value])) }));
+
   const duplicateIssues = preview?.issues.filter(
     (i) => i.kind === 'duplicate_workout' || i.kind === 'possible_duplicate_exercise',
   ) ?? [];
   const unitIssues = preview?.issues.filter((i) => i.kind === 'possible_unit_error') ?? [];
   const outlierIssues = preview?.issues.filter((i) => i.kind === 'suspect_outlier') ?? [];
+  const unreadable = preview?.issues.filter((i) => i.kind === 'parse_error') ?? [];
+  const unresolved = [...unitIssues, ...outlierIssues].filter((i) => resolutions[i.id] === 'pending').length;
+  const newExercises = preview?.exercises.filter((e) => !mapping[e.hevyName]).length ?? 0;
+  const toImport = (preview?.stats.workouts ?? 0) - counts.existing - (includeDeleted ? 0 : counts.deleted);
 
   return (
     <div className="px-4 pt-safe pb-nav space-y-4 animate-tg-fade">
@@ -428,6 +356,23 @@ export const HevyImportScreen: React.FC = () => {
             </label>
           </Card>
 
+          {ambiguousDate && (
+            <Card accent className="space-y-2.5">
+              <p className="text-[13px] text-[#F5F7FA]">
+                El archivo no deja claro el formato de las fechas. ¿Cómo se lee{' '}
+                <strong>{ambiguousDate}</strong>?
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <Button variant="secondary" onClick={() => void handleAnalyze('dmy')}>
+                  Día / mes
+                </Button>
+                <Button variant="secondary" onClick={() => void handleAnalyze('mdy')}>
+                  Mes / día
+                </Button>
+              </div>
+            </Card>
+          )}
+
           <Button
             size="lg"
             fullWidth
@@ -470,40 +415,100 @@ export const HevyImportScreen: React.FC = () => {
             Modo de análisis: <strong className="text-[#F5F7FA]">{usedBackend ? 'Servidor PC' : 'Local en dispositivo'}</strong>.
             Se detectaron {preview.issues.length} elementos para revisar antes de importar.
           </p>
+          {unreadable.length > 0 && (
+            <Card padding="sm" className="space-y-1.5">
+              <p className="text-[13px] font-bold text-[#FFB454]">
+                {unreadable.length === 1 ? '1 dato no se pudo leer' : `${unreadable.length} datos no se pudieron leer`}
+              </p>
+              <ul className="max-h-48 overflow-y-auto space-y-1 text-[12px] text-[#98A2B3]">
+                {unreadable.map((iss) => (
+                  <li key={iss.id}>{iss.message}</li>
+                ))}
+              </ul>
+            </Card>
+          )}
           <Button size="lg" fullWidth onClick={() => setStep(4)}>
-            Revisar duplicados
+            Revisar ejercicios
           </Button>
         </div>
       )}
 
-      {step === 4 && (
+      {step === 4 && preview && (
         <div className="space-y-3">
-          {duplicateIssues.length === 0 ? (
-            <Card className="text-center py-6 text-[13px] text-[#34D399]">
-              No se detectaron duplicados problemáticos.
-            </Card>
-          ) : (
-            duplicateIssues.map((iss) => (
-              <Card key={iss.id} padding="sm" className="space-y-2">
-                <p className="text-[13px] text-[#F5F7FA]">{iss.message}</p>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant={resolutions[iss.id] === 'accept' ? 'primary' : 'secondary'}
-                    onClick={() => setResolutions((r) => ({ ...r, [iss.id]: 'accept' }))}
-                  >
-                    Mantener
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={resolutions[iss.id] === 'reject' ? 'danger' : 'secondary'}
-                    onClick={() => setResolutions((r) => ({ ...r, [iss.id]: 'reject' }))}
-                  >
-                    Omitir
-                  </Button>
+          <p className="text-[13px] text-[#98A2B3] leading-relaxed">
+            Así se guardará cada ejercicio de Hevy. Cambia los que no correspondan: el historial queda en el ejercicio que elijas.
+          </p>
+          {preview.exercises.map((e) => {
+            const suggestions = similarExercises(e.hevyName, catalog);
+            return (
+              <Card key={e.hevyName} padding="sm" className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-bold text-[#F5F7FA] min-w-0">{e.hevyName}</span>
+                  <Badge tone={mapping[e.hevyName] ? 'success' : 'warning'}>
+                    {mapping[e.hevyName] ? `Series: ${e.sets}` : 'Nuevo'}
+                  </Badge>
                 </div>
+                <select
+                  aria-label={`Ejercicio de la app para ${e.hevyName}`}
+                  value={mapping[e.hevyName] ?? NEW_EXERCISE}
+                  onChange={(ev) => setMapping((m) => ({ ...m, [e.hevyName]: ev.target.value }))}
+                  className="w-full h-11 rounded-[12px] bg-[#1D2126] border border-[#292E35] px-3 text-[13px] text-[#F5F7FA]"
+                >
+                  {/* El PC siempre usa su propia coincidencia si la encontró */}
+                  {!(usedBackend && e.suggestedExerciseId) && (
+                    <option value={NEW_EXERCISE}>Crear como ejercicio nuevo</option>
+                  )}
+                  {suggestions.length > 0 && (
+                    <optgroup label="Parecidos">
+                      {catalog
+                        .filter((c) => suggestions.includes(c.id))
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="Todos los ejercicios">
+                    {catalog
+                      .filter((c) => !suggestions.includes(c.id))
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                  </optgroup>
+                </select>
               </Card>
-            ))
+            );
+          })}
+
+          {counts.existing > 0 && (
+            <Card padding="sm" className="text-[13px] text-[#F5F7FA]">
+              {counts.existing} entrenamientos del archivo ya están guardados y se omitirán.
+            </Card>
+          )}
+          {counts.deleted > 0 && (
+            <Card padding="sm" className="space-y-2">
+              <p className="text-[13px] text-[#F5F7FA]">
+                {counts.deleted} entrenamientos del archivo se eliminaron antes en la app (o se deshizo su importación).
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <Button variant={includeDeleted ? 'secondary' : 'primary'} onClick={() => setIncludeDeleted(false)}>
+                  Omitirlos
+                </Button>
+                <Button variant={includeDeleted ? 'primary' : 'secondary'} onClick={() => setIncludeDeleted(true)}>
+                  Importarlos
+                </Button>
+              </div>
+            </Card>
+          )}
+          {duplicateIssues.length > 0 && (
+            <Card padding="sm" className="space-y-1.5 text-[12px] text-[#98A2B3]">
+              {duplicateIssues.map((iss) => (
+                <p key={iss.id}>{iss.message}</p>
+              ))}
+            </Card>
           )}
           <Button size="lg" fullWidth onClick={() => setStep(5)}>
             Revisar unidades dudosas ({unitIssues.length})
@@ -518,37 +523,16 @@ export const HevyImportScreen: React.FC = () => {
               No se detectaron unidades dudosas en máquinas/poleas.
             </Card>
           ) : (
-            unitIssues.map((iss) => (
-              <Card key={iss.id} padding="sm" className="space-y-2">
-                <div className="flex items-start gap-2 text-[13px] text-[#F5F7FA]">
-                  <AlertTriangle className="h-4 w-4 text-[#FFB454] shrink-0 mt-0.5" />
-                  <span>{iss.message}</span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <Button
-                    size="sm"
-                    variant={resolutions[iss.id] === 'as_lb' ? 'primary' : 'secondary'}
-                    onClick={() => setResolutions((r) => ({ ...r, [iss.id]: 'as_lb' }))}
-                  >
-                    Son libras (lb)
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={resolutions[iss.id] === 'accept' ? 'primary' : 'secondary'}
-                    onClick={() => setResolutions((r) => ({ ...r, [iss.id]: 'accept' }))}
-                  >
-                    Dejar en kg
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={resolutions[iss.id] === 'reject' ? 'danger' : 'secondary'}
-                    onClick={() => setResolutions((r) => ({ ...r, [iss.id]: 'reject' }))}
-                  >
-                    Omitir
-                  </Button>
-                </div>
-              </Card>
-            ))
+            <IssueGroups
+              issues={unitIssues}
+              options={[
+                { value: 'as_lb', label: 'Son lb' },
+                { value: 'accept', label: 'Son kg' },
+                { value: 'reject', label: 'Omitir' },
+              ]}
+              resolutions={resolutions}
+              onResolve={resolveIssues}
+            />
           )}
           <Button size="lg" fullWidth onClick={() => setStep(6)}>
             Revisar pesos atípicos ({outlierIssues.length})
@@ -563,27 +547,15 @@ export const HevyImportScreen: React.FC = () => {
               No se detectaron pesos atípicos.
             </Card>
           ) : (
-            outlierIssues.map((iss) => (
-              <Card key={iss.id} padding="sm" className="space-y-2">
-                <p className="text-[13px] text-[#F5F7FA]">{iss.message}</p>
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant={resolutions[iss.id] === 'accept' ? 'primary' : 'secondary'}
-                    onClick={() => setResolutions((r) => ({ ...r, [iss.id]: 'accept' }))}
-                  >
-                    Aceptar valor
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={resolutions[iss.id] === 'reject' ? 'danger' : 'secondary'}
-                    onClick={() => setResolutions((r) => ({ ...r, [iss.id]: 'reject' }))}
-                  >
-                    Rechazar serie
-                  </Button>
-                </div>
-              </Card>
-            ))
+            <IssueGroups
+              issues={outlierIssues}
+              options={[
+                { value: 'accept', label: 'Aceptar valor' },
+                { value: 'reject', label: 'Rechazar serie' },
+              ]}
+              resolutions={resolutions}
+              onResolve={resolveIssues}
+            />
           )}
           <Button size="lg" fullWidth onClick={() => setStep(7)}>
             Ir a confirmación
@@ -596,10 +568,17 @@ export const HevyImportScreen: React.FC = () => {
           <Card accent className="space-y-2">
             <h2 className="text-[16px] font-bold text-[#F5F7FA]">Listo para confirmar</h2>
             <p className="text-[13px] text-[#98A2B3] leading-relaxed">
-              Se importarán <strong>{preview.stats.workouts}</strong> entrenamientos,{' '}
-              <strong>{preview.stats.sets}</strong> series y{' '}
-              <strong>{preview.stats.measurements}</strong> mediciones. Podrás deshacer esta importación si lo necesitas.
+              Se importarán <strong>{toImport}</strong> entrenamientos y{' '}
+              <strong>{preview.stats.measurements}</strong> mediciones; lo que ya exista se omite. Podrás deshacer esta importación si lo necesitas.
             </p>
+            {newExercises > 0 && (
+              <p className="text-[12px] text-[#98A2B3]">Ejercicios nuevos que se crearán: {newExercises}.</p>
+            )}
+            {unresolved > 0 && (
+              <p className="text-[12px] text-[#FFB454]">
+                {unresolved} series dudosas siguen sin revisar: se guardarán como no verificadas y no contarán para récords ni volumen.
+              </p>
+            )}
           </Card>
           <Button size="lg" fullWidth loading={committing} onClick={() => void handleCommit()}>
             <Check className="h-5 w-5" />
@@ -614,9 +593,20 @@ export const HevyImportScreen: React.FC = () => {
           <h2 className="text-[22px] font-black text-[#F5F7FA]">¡Importación completada!</h2>
           <p className="text-[13px] text-[#98A2B3]">
             Tu historial de Hevy ya está integrado en TRUE Gym y listo para gráficas y progresión.
+            {skipped > 0 && ` Se omitieron ${skipped} registros que ya existían o habías eliminado.`}
           </p>
           <div className="grid grid-cols-2 gap-2.5 pt-2">
-            <Button variant="secondary" onClick={() => void handleUndoImport()}>
+            <Button
+              variant="secondary"
+              onClick={() =>
+                ask({
+                  title: '¿Deshacer la importación?',
+                  description: 'Se eliminarán los entrenamientos y las mediciones que acabas de importar.',
+                  confirmLabel: 'Deshacer',
+                  onConfirm: handleUndoImport,
+                })
+              }
+            >
               <RotateCcw className="h-4 w-4" />
               <span>Deshacer</span>
             </Button>
@@ -624,6 +614,7 @@ export const HevyImportScreen: React.FC = () => {
           </div>
         </div>
       )}
+      {dialog}
     </div>
   );
 };

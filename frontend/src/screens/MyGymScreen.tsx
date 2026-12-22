@@ -11,6 +11,7 @@ import {
 import type { Bar, Exercise, Machine, Plate, WeightScale, WeightUnit } from '@/types/api';
 import type { LocalDumbbellRack, LocalGymAccessory, LocalMachinePhoto } from '@/types/app';
 import { Badge } from '@/design-system/Badge';
+import { useConfirm } from '@/components/useConfirm';
 import { BottomSheet } from '@/design-system/BottomSheet';
 import { Button } from '@/design-system/Button';
 import { Card } from '@/design-system/Card';
@@ -19,6 +20,7 @@ import { SegmentedControl } from '@/design-system/SegmentedControl';
 import { catalogRepo } from '@/repositories/catalogRepo';
 import { gymRepo } from '@/repositories/gymRepo';
 import { useAppStore } from '@/state/useAppStore';
+import { parseDecimal, parseScaleValues, SCALE_RULE_HINT } from '@/utils/numbers';
 import { formatWeight, lbToKg } from '@/utils/weights';
 
 type GymTab = 'machines' | 'scales' | 'freeweights' | 'accessories';
@@ -26,6 +28,7 @@ type GymTab = 'machines' | 'scales' | 'freeweights' | 'accessories';
 export const MyGymScreen: React.FC = () => {
   const { popSubView, showToast, bumpDataVersion } = useAppStore();
   const [tab, setTab] = useState<GymTab>('machines');
+  const { ask, dialog } = useConfirm();
 
   const [machines, setMachines] = useState<Machine[]>([]);
   const [scales, setScales] = useState<WeightScale[]>([]);
@@ -48,7 +51,7 @@ export const MyGymScreen: React.FC = () => {
   const [scaleOpen, setScaleOpen] = useState(false);
   const [scName, setScName] = useState('');
   const [scUnit, setScUnit] = useState<WeightUnit | 'level'>('lb');
-  const [scValuesStr, setScValuesStr] = useState('55, 70, 85, 100, 115, 130, 145, 160');
+  const [scValuesStr, setScValuesStr] = useState('55 70 85 100 115 130 145 160');
 
   // Modal nueva barra
   const [barOpen, setBarOpen] = useState(false);
@@ -113,26 +116,34 @@ export const MyGymScreen: React.FC = () => {
     showToast('Máquina guardada en Mi gimnasio.', 'success');
   };
 
+  const parsedScale = parseScaleValues(scValuesStr);
+  const scaleError =
+    parsedScale.values.length === 0
+      ? 'Escribe al menos un peso.'
+      : parsedScale.unit === 'mixed'
+        ? 'El texto mezcla kg y lb: usa una sola unidad por escala.'
+        : parsedScale.unit && scUnit !== 'level' && parsedScale.unit !== scUnit
+          ? `El texto está en ${parsedScale.unit}, pero la escala está marcada en ${scUnit}.`
+          : null;
+
   const handleSaveScale = async () => {
-    const parsed = scValuesStr
-      .split(/[,;\s]+/)
-      .map((s) => Number(s.trim()))
-      .filter((n) => Number.isFinite(n) && n > 0);
-    if (!scName.trim() || parsed.length === 0) {
-      showToast('Introduce un nombre y al menos un valor numérico.', 'warning');
-      return;
-    }
+    if (!scName.trim() || scaleError) return;
     await gymRepo.saveWeightScale({
       name: scName.trim(),
       unit: scUnit,
-      values: parsed,
+      values: parsedScale.values,
       secondaryUnit: scUnit === 'lb' ? 'kg' : scUnit === 'kg' ? 'lb' : null,
     });
     setScaleOpen(false);
     setScName('');
     bumpDataVersion();
     await load();
-    showToast('Escala compartida guardada.', 'success');
+    showToast(
+      parsedScale.ignored.length
+        ? `Escala guardada con ${parsedScale.values.length} valores. No se entendió: ${parsedScale.ignored.join(', ')}.`
+        : `Escala guardada con ${parsedScale.values.length} valores.`,
+      parsedScale.ignored.length ? 'warning' : 'success',
+    );
   };
 
   const handleAttachStackPhoto = (machineId: string, e: React.ChangeEvent<HTMLInputElement>) => {
@@ -155,8 +166,12 @@ export const MyGymScreen: React.FC = () => {
   };
 
   const handleSaveBar = async () => {
-    const val = Number(bWeight);
-    if (!bName.trim() || !Number.isFinite(val)) return;
+    const val = parseDecimal(bWeight);
+    if (!bName.trim()) return;
+    if (val === null || val <= 0) {
+      showToast('Escribe el peso de la barra (por ejemplo 20 o 7,5).', 'warning');
+      return;
+    }
     await gymRepo.saveBar({ name: bName.trim(), weightValue: val, weightUnit: bUnit });
     setBarOpen(false);
     setBName('');
@@ -227,11 +242,18 @@ export const MyGymScreen: React.FC = () => {
                   </div>
                   <button
                     type="button"
-                    onClick={async () => {
-                      await gymRepo.deleteMachine(m.id);
-                      await load();
-                    }}
-                    className="p-1.5 text-[#667085] hover:text-[#FF626D] cursor-pointer"
+                    onClick={() =>
+                      ask({
+                        title: `¿Eliminar "${m.name}"?`,
+                        description: 'Se quitará de Mi gimnasio. Las series que registraste con ella se conservan.',
+                        onConfirm: async () => {
+                          await gymRepo.deleteMachine(m.id);
+                          bumpDataVersion();
+                          await load();
+                        },
+                      })
+                    }
+                    className="h-11 w-11 -mt-2 -mr-2 shrink-0 flex items-center justify-center text-[#667085] hover:text-[#FF626D] cursor-pointer"
                     aria-label="Eliminar máquina"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -408,11 +430,18 @@ export const MyGymScreen: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={async () => {
-                    await gymRepo.deleteAccessory(a.id);
-                    await load();
-                  }}
-                  className="p-2 text-[#667085] hover:text-[#FF626D] cursor-pointer"
+                  aria-label="Eliminar accesorio"
+                  onClick={() =>
+                    ask({
+                      title: `¿Eliminar "${a.name}"?`,
+                      description: 'Se quitará de tus accesorios.',
+                      onConfirm: async () => {
+                        await gymRepo.deleteAccessory(a.id);
+                        await load();
+                      },
+                    })
+                  }
+                  className="h-11 w-11 shrink-0 flex items-center justify-center text-[#667085] hover:text-[#FF626D] cursor-pointer"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -488,7 +517,7 @@ export const MyGymScreen: React.FC = () => {
         onClose={() => setScaleOpen(false)}
         title="Nueva escala de pesos"
         footer={
-          <Button fullWidth size="lg" disabled={!scName.trim()} onClick={() => void handleSaveScale()}>
+          <Button fullWidth size="lg" disabled={!scName.trim() || Boolean(scaleError)} onClick={() => void handleSaveScale()}>
             Guardar escala
           </Button>
         }
@@ -504,12 +533,27 @@ export const MyGymScreen: React.FC = () => {
               { value: 'level', label: 'Niveles' },
             ]}
           />
-          <Input
-            label="Valores separados por coma"
-            value={scValuesStr}
-            onChange={(e) => setScValuesStr(e.target.value)}
-            hint="Ej: 85, 100, 115, 130, 145, 160"
-          />
+          <label className="flex flex-col gap-1.5 text-[13px] font-semibold text-[#F5F7FA]">
+            Pesos de la escala
+            <textarea
+              rows={3}
+              value={scValuesStr}
+              onChange={(e) => setScValuesStr(e.target.value)}
+              className="rounded-[12px] bg-[#1D2126] border border-[#292E35] px-3 py-2.5 text-[14px] text-[#F5F7FA] focus:outline-none focus:border-[#C2FF47]"
+            />
+          </label>
+          <p className="text-[12px] text-[#98A2B3]">{SCALE_RULE_HINT}</p>
+          {parsedScale.values.length > 0 && (
+            <p className="text-[12px] text-[#F5F7FA] tabular-nums">
+              Se guardarán {parsedScale.values.length}: {parsedScale.values.join(' · ')}
+            </p>
+          )}
+          {parsedScale.ignored.length > 0 && (
+            <p className="text-[12px] text-[#FFB454]">
+              No se entiende y se ignorará: {parsedScale.ignored.join(', ')}
+            </p>
+          )}
+          {scaleError && <p className="text-[12px] text-[#FF626D]">{scaleError}</p>}
         </div>
       </BottomSheet>
 
@@ -526,7 +570,7 @@ export const MyGymScreen: React.FC = () => {
         <div className="space-y-3">
           <Input label="Nombre" placeholder="Ej. Barra hexagonal 25 kg" value={bName} onChange={(e) => setBName(e.target.value)} />
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Peso" type="number" inputMode="decimal" value={bWeight} onChange={(e) => setBWeight(e.target.value)} />
+            <Input label="Peso" inputMode="decimal" value={bWeight} onChange={(e) => setBWeight(e.target.value)} />
             <div className="pt-6">
               <SegmentedControl
                 value={bUnit}
@@ -571,6 +615,7 @@ export const MyGymScreen: React.FC = () => {
           <Input label="Notas" placeholder="Opcional" value={aNotes} onChange={(e) => setANotes(e.target.value)} />
         </div>
       </BottomSheet>
+      {dialog}
     </div>
   );
 };

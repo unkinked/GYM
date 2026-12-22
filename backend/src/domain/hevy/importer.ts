@@ -214,10 +214,14 @@ export function analyze(ctx: Ctx, workoutCsv: string, measurementCsv: string | u
     }
   }
 
-  // Entrenamientos ya existentes (misma hora de inicio y título)
+  // Entrenamientos ya importados o eliminados por el usuario
+  const claimed = new Set<string>();
   for (const w of wlist) {
-    const dup = get(ctx.db, "SELECT id FROM workouts WHERE user_id = ? AND started_at = ? AND title = ? AND deleted_at IS NULL", ctx.userId, w.startedAt, w.title);
-    if (dup) addIssue({ kind: 'duplicate_workout', severity: 'info', row: w.sets[0]?.row ?? null, message: `El entrenamiento "${w.title}" del ${w.startedAt} ya existe; se omitirá.` });
+    const found = findExisting(ctx, w, claimed);
+    if (!found) continue;
+    claimed.add(found.id);
+    if (found.state === 'undone') continue;
+    addIssue({ kind: 'duplicate_workout', severity: 'info', row: w.sets[0]?.row ?? null, message: `El entrenamiento "${w.title}" del ${w.startedAt} ${found.state === 'present' ? 'ya existe' : 'lo eliminaste antes'}; se omitirá.` });
   }
 
   return {
@@ -234,6 +238,30 @@ export function analyze(ctx: Ctx, workoutCsv: string, measurementCsv: string | u
       parseErrors,
     },
   };
+}
+
+/** ¿La última eliminación la hizo el usuario (y no «Deshacer importación»)? */
+function deletedByUser(ctx: Ctx, entity: string, id: string): boolean {
+  const last = get(ctx.db, "SELECT origin FROM change_log WHERE entity = ? AND entity_id = ? AND op = 'delete' ORDER BY seq DESC LIMIT 1", entity, id);
+  return last?.origin !== 'import';
+}
+
+/**
+ * Entrenamiento ya guardado que corresponde a uno del CSV: por identificador estable o, si en Hevy cambió el título
+ * o la hora de fin, por la misma hora de inicio. `claimed` evita asociar dos del mismo archivo al mismo registro.
+ */
+function findExisting(ctx: Ctx, w: ParsedWorkout, claimed: Set<string>): { id: string; state: 'present' | 'deleted_by_user' | 'undone' } | null {
+  const rows = all(
+    ctx.db,
+    `SELECT id, deleted_at FROM workouts WHERE user_id = ?1 AND (id = ?2 OR (started_at = ?3 AND
+       (import_id IS NOT NULL OR (deleted_at IS NULL AND (title = ?4 OR source = 'hevy_import')))))
+      ORDER BY id = ?2 DESC, deleted_at IS NULL DESC`,
+    ctx.userId, stableUuid(`hevy-workout:${ctx.userId}:${w.key}`), w.startedAt, w.title,
+  ).filter((r) => !claimed.has(String(r.id)));
+  const r = rows.find((x) => !x.deleted_at) ?? rows[0];
+  if (!r) return null;
+  const id = String(r.id);
+  return { id, state: !r.deleted_at ? 'present' : deletedByUser(ctx, 'workouts', id) ? 'deleted_by_user' : 'undone' };
 }
 
 function importRow(ctx: Ctx, id: string): Rec {
@@ -311,7 +339,7 @@ export function commitImport(ctx: Ctx, id: string) {
     if (i.row != null) rowIssue.set(i.row, i);
     else if (i.exerciseName) exIssue.set(i.exerciseName, i);
   }
-  const counts = { workouts: 0, skippedDuplicateWorkouts: 0, sets: 0, suspectSets: 0, unverifiedSets: 0, rejectedSets: 0, createdExercises: 0, measurements: 0 };
+  const counts = { workouts: 0, skippedDuplicateWorkouts: 0, skippedDeletedWorkouts: 0, sets: 0, suspectSets: 0, unverifiedSets: 0, rejectedSets: 0, createdExercises: 0, measurements: 0 };
   const touched = new Set<string>();
   const ictx: Ctx = { ...ctx };
   transaction(ctx.db, () => {
@@ -331,22 +359,24 @@ export function commitImport(ctx: Ctx, id: string) {
     // Mediciones primero: el peso corporal permite calcular cargas asistidas
     for (const m of a.measurements) {
       const mid = stableUuid(`hevy-measure:${ctx.userId}:${m.measuredAt}`);
-      if (get(ctx.db, 'SELECT 1 FROM body_measurements WHERE id = ? AND deleted_at IS NULL', mid)) continue;
-      if (get(ctx.db, 'SELECT 1 FROM body_measurements WHERE id = ?', mid)) update(ictx, 'body-measurements', mid, { ...m.values, deletedAt: null }, { internal: true, origin: 'import' });
+      const old = get(ctx.db, 'SELECT deleted_at FROM body_measurements WHERE id = ?', mid);
+      if (old && (!old.deleted_at || deletedByUser(ctx, 'body-measurements', mid))) continue;
+      if (old) update(ictx, 'body-measurements', mid, { ...m.values, deletedAt: null }, { internal: true, origin: 'import' });
       else create(ictx, 'body-measurements', { id: mid, measuredAt: m.measuredAt, ...m.values, source: 'hevy_import', notes: `Importado de Hevy (fila ${m.row})` }, { internal: true, origin: 'import' });
       run(ctx.db, 'UPDATE body_measurements SET import_id = ? WHERE id = ?', id, mid);
       counts.measurements++;
     }
+    const claimed = new Set<string>();
     for (const w of a.workouts) {
-      const dup = get(ctx.db, 'SELECT id FROM workouts WHERE user_id = ? AND started_at = ? AND title = ? AND deleted_at IS NULL', ctx.userId, w.startedAt, w.title);
-      if (dup) {
-        counts.skippedDuplicateWorkouts++;
+      const found = findExisting(ctx, w, claimed);
+      const workoutId = found?.id ?? stableUuid(`hevy-workout:${ctx.userId}:${w.key}`);
+      claimed.add(workoutId);
+      if (found && found.state !== 'undone') {
+        counts[found.state === 'present' ? 'skippedDuplicateWorkouts' : 'skippedDeletedWorkouts']++;
         continue;
       }
-      const workoutId = stableUuid(`hevy-workout:${ctx.userId}:${w.key}`);
       // Si existía (deshecho anteriormente) se restaura en lugar de duplicar
-      const prev = get(ctx.db, 'SELECT id FROM workouts WHERE id = ?', workoutId);
-      if (prev) {
+      if (found) {
         update(ictx, 'workouts', workoutId, { deletedAt: null }, { internal: true, origin: 'import' });
         run(ctx.db, 'UPDATE workouts SET import_id = ? WHERE id = ?', id, workoutId);
         for (const we of all(ctx.db, 'SELECT id FROM workout_exercises WHERE workout_id = ? AND deleted_at IS NOT NULL', workoutId)) {
@@ -358,6 +388,8 @@ export function commitImport(ctx: Ctx, id: string) {
       }
       counts.workouts++;
       const weIds = new Map<string, string>();
+      const setIds = new Map<string, string[]>(); // series ya guardadas de cada bloque, en el orden del CSV
+      const nth = new Map<string, number>();
       let pos = 0;
       for (const s of w.sets) {
         const exId = exIds.get(s.exerciseName)!;
@@ -370,8 +402,13 @@ export function commitImport(ctx: Ctx, id: string) {
             create(ictx, 'workout-exercises', { id: weId, workoutId, exerciseId: exId, position: pos++, supersetGroup: s.supersetId, notes: s.exerciseNotes }, { internal: true, origin: 'import' });
           }
           weIds.set(blockKey, weId);
+          // La fila original está en la nota: también reconoce las series cuyo id dependía del número de fila
+          setIds.set(blockKey, all(ctx.db, "SELECT id FROM workout_sets WHERE workout_exercise_id = ? AND source = 'hevy_import' ORDER BY CAST(substr(notes, 11) AS INTEGER), position, id", weId).map((r) => String(r.id)));
         }
-        const setId = stableUuid(`hevy-set:${workoutId}:${s.row}:${s.exerciseName}:${s.setIndex}`);
+        // Identificador por posición dentro del bloque, no por fila: un CSV más nuevo desplaza las filas
+        const n = nth.get(blockKey) ?? 0;
+        nth.set(blockKey, n + 1);
+        const setId = setIds.get(blockKey)![n] ?? stableUuid(`hevy-set:${workoutId}:${blockKey}:${n}`);
         const iss = rowIssue.get(s.row) ?? exIssue.get(s.exerciseName);
         let verification = 'verified';
         let unit: 'kg' | 'lb' = mapping.exerciseUnits[s.exerciseName] ?? 'kg';

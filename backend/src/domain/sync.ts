@@ -4,6 +4,7 @@
  *       cuando los cambios del servidor y del cliente no se solapan.
  * pull: feed incremental basado en change_log.seq (cursor opaco), devolviendo el estado actual del registro.
  */
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { all, get, run, transaction } from '../db/database.js';
 import { ENTITIES, entityFor, type EntitySpec } from '../db/entities.js';
@@ -72,53 +73,106 @@ function recordConflict(ctx: Ctx, deviceId: string, op: Op, server: Rec): string
   return id;
 }
 
+/** Registros únicos por usuario: aunque cada dispositivo use su propio id, hablan de lo mismo. */
+const NATURAL_KEYS: Record<string, Array<[field: string, column: string]>> = {
+  profiles: [],
+  preferences: [],
+  'personal-records': [['exerciseId', 'exercise_id'], ['recordType', 'record_type']],
+  'exercise-preferences': [['exerciseId', 'exercise_id']],
+};
+function findByNaturalKey(ctx: Ctx, spec: EntitySpec, data: Rec) {
+  const key = NATURAL_KEYS[spec.resource];
+  if (!key || key.some(([f]) => typeof data[f] !== 'string')) return undefined;
+  const where = ['user_id = ?', 'deleted_at IS NULL', ...key.map(([, c]) => `${c} = ?`)].join(' AND ');
+  return get(ctx.db, `SELECT * FROM ${spec.table} WHERE ${where}`, ctx.userId, ...key.map(([f]) => data[f]));
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const isBlank = (v: unknown) => v === null || v === undefined || v === false || v === '' || (Array.isArray(v) && v.length === 0);
+const withoutNulls = (data: Rec): Rec => Object.fromEntries(Object.entries(data).filter(([, v]) => v !== null && v !== undefined));
+
+/**
+ * El cliente envía un registro que cree nuevo (sin baseVersion) y el servidor ya lo tiene: app reinstalada,
+ * otro PC o plantilla repetida. Sólo se completan huecos; si hay valores distintos, decide el usuario.
+ */
+function clientWinsOverExisting(ctx: Ctx, spec: EntitySpec, current: Rec, changes: Rec): boolean {
+  if (spec.resource === 'exercise-preferences') return true;
+  if (spec.resource === 'preferences' && current.version === 1) {
+    // Preferencias por defecto creadas por el propio servidor: nadie las ha elegido todavía
+    const first = get(ctx.db, "SELECT origin FROM change_log WHERE entity = 'preferences' AND entity_id = ? AND version = 1", current.id);
+    if (first && first.origin !== 'sync') return true;
+  }
+  return Object.keys(changes).every((k) => isBlank(current[k]));
+}
+
 function applyOp(ctx: Ctx, deviceId: string, op: Op): OpResult {
   const base: OpResult = { opId: op.opId, status: 'applied', entity: op.entity, entityId: op.entityId, version: null, serverRecord: null, conflictId: null, error: null };
   const spec = entityFor(op.entity);
   if (!spec) return { ...base, status: 'rejected', error: { code: 'VALIDATION_ERROR', message: `Entidad desconocida: ${op.entity}` } };
-  const row = get(ctx.db, `SELECT * FROM ${spec.table} WHERE id = ?`, op.entityId);
+  const data = writableData(spec, op.data);
+  const own = get(ctx.db, `SELECT * FROM ${spec.table} WHERE id = ?`, op.entityId);
+  const row = own ?? (op.op === 'upsert' ? findByNaturalKey(ctx, spec, data) : undefined);
   if (row && row.user_id !== null && row.user_id !== ctx.userId) return { ...base, status: 'rejected', error: { code: 'FORBIDDEN', message: 'El registro pertenece a otro usuario' } };
   const current = row ? serialize(spec, row)! : null;
   const sctx: Ctx = { ...ctx, deviceId };
-  const data = writableData(spec, op.data);
+  const entityId = row ? String(row.id) : op.entityId;
+  const baseVersion = own ? op.baseVersion ?? null : null;
+  const conflict = (server: Rec, clientData = op.data): OpResult => ({
+    ...base, status: 'conflict', version: Number(server.version), serverRecord: server,
+    conflictId: recordConflict(ctx, deviceId, { ...op, entityId, data: clientData }, server),
+  });
+  const applied = (rec: Rec, extra: Partial<OpResult> = {}): OpResult => ({ ...base, version: Number(rec.version), serverRecord: rec, ...extra });
 
   if (op.op === 'delete') {
     if (!current) return { ...base, version: null };
-    if (current.deletedAt) return { ...base, version: Number(current.version), serverRecord: current };
-    if (op.baseVersion != null && op.baseVersion !== current.version) {
-      const changed = serverChangedFields(ctx, spec, op.entityId, op.baseVersion, current);
-      if (changed === null || changed.size > 0) {
-        return { ...base, status: 'conflict', version: Number(current.version), serverRecord: current, conflictId: recordConflict(ctx, deviceId, op, current) };
-      }
+    if (current.deletedAt) return applied(current);
+    if (baseVersion != null && baseVersion < Number(current.version)) {
+      const changed = serverChangedFields(ctx, spec, entityId, baseVersion, current);
+      if (changed === null || changed.size > 0) return conflict(current);
     }
-    const rec = softDelete(sctx, op.entity, op.entityId, { origin: 'sync' });
-    return { ...base, version: Number(rec.version), serverRecord: rec };
+    return applied(softDelete(sctx, op.entity, entityId, { origin: 'sync' }));
   }
 
   // upsert
   if (!current) {
     const { record } = create(sctx, op.entity, { ...data, id: op.entityId }, { origin: 'sync' });
-    return { ...base, version: Number(record.version), serverRecord: record };
+    return applied(record);
   }
   const restoring = op.data && 'deletedAt' in op.data && op.data.deletedAt === null;
-  const input = restoring ? { ...data, deletedAt: null } : data;
-  if (op.baseVersion == null || op.baseVersion === current.version) {
-    if (current.deletedAt && !restoring) {
-      // Edición de un registro eliminado en el servidor → conflicto explícito
-      return { ...base, status: 'conflict', version: Number(current.version), serverRecord: current, conflictId: recordConflict(ctx, deviceId, op, current) };
+  // Edición de un registro eliminado en el servidor → conflicto explícito
+  if (current.deletedAt && !restoring && (baseVersion == null || baseVersion >= Number(current.version))) return conflict(current);
+
+  if (baseVersion == null) {
+    if (row!.user_id === null) return applied(current); // catálogo común: manda el del servidor
+    const filled = withoutNulls(data);
+    const changes = Object.fromEntries(Object.entries(filled).filter(([k, v]) => !same(v, current[k])));
+    if (!current.deletedAt) {
+      if (!Object.keys(changes).length) return applied(current);
+      if (spec.resource === 'personal-records') {
+        if (Number(filled.value) <= Number(current.value)) return applied(current);
+      } else if (!clientWinsOverExisting(ctx, spec, current, changes)) return conflict(current, filled);
     }
-    const rec = update(sctx, op.entity, op.entityId, input, { origin: 'sync' });
-    return { ...base, version: Number(rec.version), serverRecord: rec };
+    return applied(update(sctx, op.entity, entityId, current.deletedAt ? { ...changes, deletedAt: null } : changes, { origin: 'sync' }));
+  }
+
+  // Una versión del cliente por delante de la del servidor sólo ocurre tras restaurar una copia: el teléfono es más reciente
+  if (baseVersion >= Number(current.version)) {
+    return applied(update(sctx, op.entity, entityId, restoring ? { ...data, deletedAt: null } : data, { origin: 'sync' }));
   }
   // Versión distinta: intentar fusión por campos
-  const changed = serverChangedFields(ctx, spec, op.entityId, op.baseVersion, current);
-  const clientChanged = Object.keys(data).filter((k) => JSON.stringify(data[k]) !== JSON.stringify(current[k]));
-  if (changed && !changed.has('deletedAt') && !clientChanged.some((k) => changed.has(k))) {
-    const rec = clientChanged.length ? update(sctx, op.entity, op.entityId, Object.fromEntries(clientChanged.map((k) => [k, data[k]])), { origin: 'sync' }) : current;
-    return { ...base, version: Number(rec.version), serverRecord: rec, merged: true };
+  const changed = serverChangedFields(ctx, spec, entityId, baseVersion, current);
+  const clientChanged = Object.keys(data).filter((k) => !same(data[k], current[k]));
+  if (changed && !changed.has('deletedAt') && !clientChanged.some((k) => overlaps(k, changed))) {
+    const rec = clientChanged.length ? update(sctx, op.entity, entityId, Object.fromEntries(clientChanged.map((k) => [k, data[k]])), { origin: 'sync' }) : current;
+    return applied(rec, { merged: true });
   }
-  return { ...base, status: 'conflict', version: Number(current.version), serverRecord: current, conflictId: recordConflict(ctx, deviceId, op, current) };
+  return conflict(current);
 }
+
+/** Un número y su unidad son un solo dato: fusionar «100» de un lado con «lb» del otro inventaría un peso. */
+const FIELD_GROUPS = [['weightValue', 'weightUnit', 'weightEntryMode', 'loadType'], ['values', 'unit'], ['secondaryValues', 'secondaryUnit']];
+const overlaps = (field: string, changed: Set<string>) =>
+  changed.has(field) || FIELD_GROUPS.some((g) => g.includes(field) && g.some((k) => changed.has(k)));
 
 /** Orden de dependencias (padres antes que hijos) = orden del registro de entidades. */
 const ENTITY_ORDER = new Map(ENTITIES.map((e, i) => [e.resource as string, i]));
@@ -137,7 +191,10 @@ export function push(ctx: Ctx, body: PushBody): { results: OpResult[]; cursor: s
     if (byOp.has(op.opId)) continue; // opId repetido dentro del mismo lote
     const done = get(ctx.db, 'SELECT result, user_id FROM sync_operations WHERE op_id = ?', op.opId);
     if (done) {
-      byOp.set(op.opId, { ...(JSON.parse(String(done.result)) as OpResult), status: 'duplicate' });
+      const prev = JSON.parse(String(done.result)) as OpResult;
+      // Si la respuesta con el conflicto se perdió, el reintento debe volver a mostrarlo mientras siga abierto
+      const open = prev.conflictId && get(ctx.db, "SELECT 1 AS x FROM sync_conflicts WHERE id = ? AND status = 'open'", prev.conflictId);
+      byOp.set(op.opId, { ...prev, status: open ? 'conflict' : 'duplicate' });
       continue;
     }
     let res: OpResult;
@@ -160,21 +217,33 @@ export function push(ctx: Ctx, body: PushBody): { results: OpResult[]; cursor: s
   const count = (st: OpResult['status']) => results.filter((r) => r.status === st).length;
   const summary: PushSummary = { applied: count('applied'), duplicate: count('duplicate'), conflict: count('conflict'), rejected: count('rejected'), allApplied: false };
   summary.allApplied = summary.conflict === 0 && summary.rejected === 0;
-  return { results, cursor: encodeCursor(maxSeq(ctx)), summary };
+  return { results, cursor: encodeCursor(ctx, maxSeq(ctx)), summary };
 }
 
-export const encodeCursor = (seq: number) => Buffer.from(`v1:${seq}`).toString('base64url');
-export function decodeCursor(c: string | undefined): number {
-  if (!c || c === '0') return 0;
-  const s = Buffer.from(c, 'base64url').toString();
-  const m = s.match(/^v1:(\d+)$/);
+/**
+ * El cursor incluye una huella del cambio al que apunta. Si se restaura una copia antigua, esa fila ya no existe
+ * o es otra, y el dispositivo debe volver a recibirlo todo.
+ */
+function fingerprint(ctx: Ctx, seq: number): string | null {
+  const r = get(ctx.db, 'SELECT entity_id, version, changed_at FROM change_log WHERE seq = ?', seq);
+  return r ? createHash('sha256').update(`${String(r.entity_id)}|${String(r.version)}|${String(r.changed_at)}`).digest('hex').slice(0, 12) : null;
+}
+function encodeCursor(ctx: Ctx, seq: number): string {
+  const fp = seq > 0 ? fingerprint(ctx, seq) : null;
+  return Buffer.from(fp ? `v1:${seq}:${fp}` : `v1:${seq}`).toString('base64url');
+}
+function decodeCursor(c: string | undefined): { seq: number; fp: string | null } {
+  if (!c || c === '0') return { seq: 0, fp: null };
+  const m = Buffer.from(c, 'base64url').toString().match(/^v1:(\d+)(?::([0-9a-f]{12}))?$/);
   if (!m) throw badRequest('Cursor inválido');
-  return Number(m[1]);
+  return { seq: Number(m[1]), fp: m[2] ?? null };
 }
 const maxSeq = (ctx: Ctx) => Number(get(ctx.db, 'SELECT COALESCE(MAX(seq),0) AS s FROM change_log WHERE user_id = ? OR user_id IS NULL', ctx.userId)?.s ?? 0);
 
 export function pull(ctx: Ctx, cursor: string | undefined, limit = 500, deviceId?: string) {
-  const since = decodeCursor(cursor);
+  const from = decodeCursor(cursor);
+  const reset = from.seq > 0 && (from.fp ? fingerprint(ctx, from.seq) !== from.fp : from.seq > maxSeq(ctx));
+  const since = reset ? 0 : from.seq;
   const lim = Math.min(Math.max(limit, 1), 2000);
   const rows = all(ctx.db, 'SELECT seq, entity, entity_id, op, version, changed_at FROM change_log WHERE seq > ? AND (user_id = ? OR user_id IS NULL) ORDER BY seq LIMIT ?', since, ctx.userId, lim + 1);
   const hasMore = rows.length > lim;
@@ -191,8 +260,8 @@ export function pull(ctx: Ctx, cursor: string | undefined, limit = 500, deviceId
     })
     .filter(Boolean);
   const last = page.length ? Number(page[page.length - 1]!.seq) : since;
-  if (deviceId) run(ctx.db, 'UPDATE devices SET last_pull_seq = MAX(last_pull_seq, ?), last_seen_at = ? WHERE id = ?', last, nowIso(), deviceId);
-  return { changes, cursor: encodeCursor(last), hasMore };
+  if (deviceId) run(ctx.db, `UPDATE devices SET last_pull_seq = ${reset ? '?' : 'MAX(last_pull_seq, ?)'}, last_seen_at = ? WHERE id = ?`, last, nowIso(), deviceId);
+  return { changes, cursor: encodeCursor(ctx, last), hasMore, reset };
 }
 
 export function status(ctx: Ctx, deviceId: string) {
@@ -204,8 +273,8 @@ export function status(ctx: Ctx, deviceId: string) {
   return {
     deviceId,
     serverTime: nowIso(),
-    serverCursor: encodeCursor(server),
-    deviceCursor: encodeCursor(lastPull),
+    serverCursor: encodeCursor(ctx, server),
+    deviceCursor: encodeCursor(ctx, lastPull),
     pendingChangesForDevice: pending,
     openConflicts: conflicts,
     lastPushAt: dev?.last_push_at ?? null,

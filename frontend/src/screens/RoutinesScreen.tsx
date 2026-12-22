@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Ban,
   BookOpen,
+  Check,
   Copy,
   Edit3,
   Layers,
@@ -84,6 +85,13 @@ export const RoutinesScreen: React.FC = () => {
     await load(r.id);
   };
 
+  const handleUse = async (routine: Routine) => {
+    await routineRepo.setRoutineInUse(routine.id);
+    bumpDataVersion();
+    showToast(`"${routine.name}" es ahora tu rutina en uso.`, 'success');
+    await load(routine.id);
+  };
+
   const handleDuplicate = async (routine: Routine) => {
     const copy = await routineRepo.duplicateRoutine(routine.id);
     if (copy) {
@@ -112,6 +120,8 @@ export const RoutinesScreen: React.FC = () => {
     await startFromRoutineDay(day.name, day.id, activeExs);
     setTab('train');
   };
+
+  const inUseId = routines[0]?.id;
 
   return (
     <div className="px-4 pt-safe pb-nav space-y-4 animate-tg-fade">
@@ -152,6 +162,7 @@ export const RoutinesScreen: React.FC = () => {
                     : 'bg-[#15181C] text-[#98A2B3] border-[#292E35]'
                 }`}
               >
+                {r.id === inUseId && routines.length > 1 && <Check className="h-3.5 w-3.5 inline mr-1" />}
                 {r.name}
               </button>
             );
@@ -180,7 +191,18 @@ export const RoutinesScreen: React.FC = () => {
                   </p>
                 )}
               </div>
+              {full.routine.id === inUseId && (
+                <span className="shrink-0">
+                  <Badge tone="accent">En uso</Badge>
+                </span>
+              )}
             </div>
+            {full.routine.id !== inUseId && (
+              <Button fullWidth className="mt-3.5" onClick={() => void handleUse(full.routine)}>
+                <Check className="h-4 w-4" />
+                <span>Usar esta rutina</span>
+              </Button>
+            )}
             <div className="grid grid-cols-4 gap-2 mt-3.5">
               <Button
                 variant="secondary"

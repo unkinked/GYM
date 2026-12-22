@@ -13,7 +13,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import type { SyncConflictItem } from '@/types/app';
+import type { SyncConflictItem, SyncOutboxItem } from '@/types/app';
 import { Badge } from '@/design-system/Badge';
 import { BottomSheet } from '@/design-system/BottomSheet';
 import { Button } from '@/design-system/Button';
@@ -21,6 +21,7 @@ import { Card } from '@/design-system/Card';
 import { Input } from '@/design-system/Input';
 import { QrScannerModal } from '@/components/QrScannerModal';
 import { SyncBadge } from '@/components/SyncBadge';
+import { useConfirm } from '@/components/useConfirm';
 import { db } from '@/persistence/db';
 import { apiClient, ApiClientError } from '@/services/apiClient';
 import { mediaService } from '@/services/mediaService';
@@ -33,6 +34,7 @@ import { storageService } from '@/services/storageService';
 import { syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/state/useAppStore';
 import { formatShortDateEs, formatTimeEs } from '@/utils/dates';
+import { describeDifferences, recordLabel } from '@/utils/syncLabels';
 
 type ServerConnectionStatus =
   | 'connected_lan'
@@ -81,6 +83,23 @@ const STATUS_META: Record<
   auth_error: { label: 'Error de autenticación', dotClass: 'bg-[#FF5C65]', badgeTone: 'danger' },
 };
 
+const ConflictDifferences: React.FC<{ conflict: SyncConflictItem }> = ({ conflict }) => {
+  const { fields, others } = describeDifferences(conflict.clientData, conflict.serverData);
+  return (
+    <div className="space-y-1 text-[12px] text-[var(--tg-text-secondary)]">
+      {fields.slice(0, 6).map((f) => (
+        <div key={f.label}>
+          <strong className="text-[var(--tg-text)]">{f.label}</strong>: PC {f.pc} · Móvil {f.phone}
+        </div>
+      ))}
+      {fields.length + others > Math.min(6, fields.length) && (
+        <div>Y {fields.length - Math.min(6, fields.length) + others} diferencias más.</div>
+      )}
+      {fields.length + others === 0 && <div>Las dos versiones tienen los mismos datos.</div>}
+    </div>
+  );
+};
+
 export const SettingsSyncScreen: React.FC = () => {
   const {
     settings,
@@ -95,13 +114,18 @@ export const SettingsSyncScreen: React.FC = () => {
     bumpDataVersion,
   } = useAppStore();
 
-  const [serverUrl, setServerUrl] = useState(settings.serverUrl);
+  const [serverUrl, setServerUrl] = useState(
+    // La dirección de fábrica (localhost) no sirve en un teléfono: mejor el campo vacío con su ejemplo
+    classifyServerUrl(settings.serverUrl) === 'localhost' ? '' : settings.serverUrl,
+  );
   const [pairingCode, setPairingCode] = useState('');
   const [paired, setPaired] = useState(false);
   const [deviceId, setDeviceId] = useState('');
   const [busy, setBusy] = useState(false);
   const [conflicts, setConflicts] = useState<SyncConflictItem[]>([]);
-  const [rejectedCount, setRejectedCount] = useState(0);
+  const [rejected, setRejected] = useState<SyncOutboxItem[]>([]);
+  const rejectedCount = rejected.length;
+  const { ask, dialog } = useConfirm();
 
   // Estado real del servidor (MI SERVIDOR)
   const [connStatus, setConnStatus] = useState<ServerConnectionStatus>('pc_unavailable');
@@ -138,7 +162,7 @@ export const SettingsSyncScreen: React.FC = () => {
     setPaired(isPaired);
     setDeviceId(devId);
     setConflicts(confs);
-    setRejectedCount(outbox.filter((o) => Boolean(o.lastError)).length);
+    setRejected(outbox.filter((o) => Boolean(o.lastError)));
 
     if (!isPaired) {
       setConnStatus('offline');
@@ -380,15 +404,31 @@ export const SettingsSyncScreen: React.FC = () => {
     c: SyncConflictItem,
     resolution: 'keep_server' | 'use_client',
   ) => {
+    setBusy(true);
     try {
-      await apiClient.resolveConflict(c.id, resolution);
+      await syncEngine.resolveConflict(c, resolution);
+      bumpDataVersion();
+      showToast(resolution === 'use_client' ? 'Se conservó la versión del móvil.' : 'Se conservó la versión del PC.', 'success');
     } catch {
-      // resolver localmente también si está sin conexión
+      showToast('No se pudo hablar con el PC. El conflicto sigue aquí y no se ha perdido ninguna versión.', 'warning');
+    } finally {
+      await loadLocalAndRemoteStatus(false);
+      setBusy(false);
     }
-    await db.syncConflicts.delete(c.id);
-    await loadLocalAndRemoteStatus(false);
-    await syncEngine.refreshState();
-    showToast('Conflicto resuelto.', 'success');
+  };
+
+  const handleDiscardRejected = async (item: SyncOutboxItem) => {
+    setBusy(true);
+    try {
+      await syncEngine.discardRejected(item.entity, item.entityId);
+      bumpDataVersion();
+      showToast('Cambio descartado.', 'info');
+    } catch {
+      showToast('No se pudo hablar con el PC. El cambio sigue guardado en el móvil.', 'warning');
+    } finally {
+      await loadLocalAndRemoteStatus(false);
+      setBusy(false);
+    }
   };
 
   const handleBackup = async () => {
@@ -534,7 +574,7 @@ export const SettingsSyncScreen: React.FC = () => {
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
                 <span>
                   {syncError ??
-                    `${rejectedCount} operación(es) fueron rechazadas por el servidor. Corrige o revisa antes de reintentar.`}
+                    `El PC no aceptó ${rejectedCount} ${rejectedCount === 1 ? 'cambio' : 'cambios'}. Míralos más abajo.`}
                 </span>
               </div>
             )}
@@ -576,7 +616,16 @@ export const SettingsSyncScreen: React.FC = () => {
               <ShieldCheck className="h-4 w-4 shrink-0" />
               <span>Tokens almacenados de forma segura en el dispositivo.</span>
             </div>
-            <Button variant="danger" fullWidth onClick={() => void handleDisconnect()}>
+            <Button variant="danger" fullWidth onClick={() =>
+                ask({
+                  title: '¿Desvincular este teléfono?',
+                  description:
+                    (pendingSyncCount > 0 ? `Hay ${pendingSyncCount} cambios sin enviar al PC. ` : '') +
+                    'Tus datos se quedan en el teléfono, pero dejarán de copiarse en el PC hasta que vuelvas a vincularlo con un código nuevo.',
+                  confirmLabel: 'Desvincular',
+                  onConfirm: handleDisconnect,
+                })
+              }>
               <LogOut className="h-4 w-4" />
               <span>Desvincular dispositivo</span>
             </Button>
@@ -612,14 +661,14 @@ export const SettingsSyncScreen: React.FC = () => {
 
             <div className="space-y-3">
               <Input
-                label="Dirección del servidor del PC (IP Wi-Fi LAN)"
-                placeholder="http://192.168.1.10:3000/api/v1"
+                label="Dirección pública de tu PC"
+                placeholder="https://mi-pc.ejemplo.ts.net"
                 value={serverUrl}
                 onChange={(e) => setServerUrl(e.target.value)}
-                hint="En Android físico no uses localhost: escribe la IP local de tu PC (p. ej. http://192.168.x.x:3000/api/v1)."
+                hint="Es la dirección https:// que muestra el panel del PC (la de Tailscale termina en .ts.net). En la Wi-Fi de casa usa el código QR: también comprueba el certificado del PC."
               />
               <Input
-                label="Código manual (npm run pair en el PC)"
+                label="Código de un solo uso (panel del PC)"
                 placeholder="Ej. K7Q2-M9XA"
                 value={pairingCode}
                 onChange={(e) => setPairingCode(e.target.value.toUpperCase())}
@@ -648,7 +697,7 @@ export const SettingsSyncScreen: React.FC = () => {
             </div>
             <ol className="space-y-1.5 text-[12px] text-[var(--tg-text-secondary)] list-decimal pl-4">
               <li>Abre el panel de TRUE Gym en tu PC y selecciona Vincular dispositivo (o ejecuta `npm run pair`).</li>
-              <li>Escanea el código QR o escribe la IP LAN y el código de un solo uso.</li>
+              <li>Escanea el código QR, o escribe la dirección pública y el código de un solo uso.</li>
               <li>Confirma la identidad del servidor y revisa tu historial antes de combinar datos.</li>
             </ol>
           </Card>
@@ -665,18 +714,21 @@ export const SettingsSyncScreen: React.FC = () => {
           {conflicts.map((c) => (
             <div key={c.id} className="rounded-[12px] bg-[var(--tg-surface-2)] p-3 space-y-2">
               <div className="text-[12px] font-bold text-[var(--tg-text)]">
-                {c.entity} · {c.entityId.slice(0, 8)}
+                {recordLabel(c.entity, { ...c.serverData, ...c.clientData })}
               </div>
+              <ConflictDifferences conflict={c} />
               <div className="grid grid-cols-2 gap-2">
                 <Button
                   size="sm"
                   variant="secondary"
+                  disabled={busy}
                   onClick={() => void handleResolveConflict(c, 'keep_server')}
                 >
                   Usar versión PC
                 </Button>
                 <Button
                   size="sm"
+                  disabled={busy}
                   onClick={() => void handleResolveConflict(c, 'use_client')}
                 >
                   Usar versión móvil
@@ -686,6 +738,41 @@ export const SettingsSyncScreen: React.FC = () => {
           ))}
         </Card>
       )}
+
+      {/* Cambios que el PC no aceptó */}
+      {rejected.length > 0 && (
+        <Card className="space-y-2.5 border-[#FFAD42]/45">
+          <div className="flex items-center gap-2 text-[#FFAD42] font-bold text-[14px]">
+            <AlertTriangle className="h-4 w-4" />
+            <span>El PC no aceptó ({rejected.length})</span>
+          </div>
+          <p className="text-[12px] text-[var(--tg-text-secondary)]">
+            Corrige el dato en su pantalla y se enviará de nuevo, o descarta el cambio.
+          </p>
+          {rejected.map((r) => (
+            <div key={r.opId} className="rounded-[12px] bg-[var(--tg-surface-2)] p-3 space-y-2">
+              <div className="text-[12px] font-bold text-[var(--tg-text)]">{recordLabel(r.entity, r.data)}</div>
+              <div className="text-[12px] text-[var(--tg-text-secondary)]">{r.lastError}</div>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() =>
+                  ask({
+                    title: '¿Descartar este cambio?',
+                    description: 'Se perderá lo que cambiaste en el móvil y volverá lo que hay en el PC. Si el PC no lo tiene, el registro se borrará.',
+                    confirmLabel: 'Descartar',
+                    onConfirm: () => handleDiscardRejected(r),
+                  })
+                }
+              >
+                Descartar cambio
+              </Button>
+            </div>
+          ))}
+        </Card>
+      )}
+      {dialog}
 
       {/* Modal Escáner QR con cámara */}
       <QrScannerModal open={qrOpen} onClose={() => setQrOpen(false)} onScan={handleQrScanned} />

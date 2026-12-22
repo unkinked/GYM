@@ -61,7 +61,8 @@ let cachedLan: LanAddress | null | undefined;
 
 /** Detecta la IPv4 LAN real: adaptador físico conectado, con puerta de enlace y dirección privada. */
 export function detectLan(cfg: Config, refresh = false): LanAddress | null {
-  if (cachedLan !== undefined && !refresh) return cachedLan;
+  // «Sin red» no se da por definitivo (el PC pudo arrancar antes que el Wi-Fi): se vuelve a detectar en cuanto aparece un adaptador
+  if (cachedLan !== undefined && !refresh && (cachedLan || !lanFromInterfaces())) return cachedLan;
   if (cfg.LAN_HOST) {
     cachedLan = { address: cfg.LAN_HOST, prefixLength: prefixOf(cfg.LAN_HOST) ?? 24, interfaceName: 'config', description: null, gateway: null, profile: null, source: 'config' };
     return cachedLan;
@@ -79,16 +80,20 @@ export function detectLan(cfg: Config, refresh = false): LanAddress | null {
       }
     } catch { /* se recurre a la heurística */ }
   }
+  cachedLan = lanFromInterfaces();
+  return cachedLan;
+}
+
+/** Heurística sin PowerShell: primer adaptador no virtual con IPv4 privada. */
+function lanFromInterfaces(): LanAddress | null {
   for (const [name, addrs] of Object.entries(networkInterfaces())) {
     if (VIRTUAL.test(name)) continue;
     for (const a of addrs ?? []) {
       if (a.family === 'IPv4' && !a.internal && isPrivate(a.address)) {
-        cachedLan = { address: a.address, prefixLength: Number(a.cidr?.split('/')[1] ?? 24), interfaceName: name, description: null, gateway: null, profile: null, source: 'heuristic' };
-        return cachedLan;
+        return { address: a.address, prefixLength: Number(a.cidr?.split('/')[1] ?? 24), interfaceName: name, description: null, gateway: null, profile: null, source: 'heuristic' };
       }
     }
   }
-  cachedLan = null;
   return null;
 }
 

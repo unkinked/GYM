@@ -533,7 +533,7 @@ export interface SyncOpResult {
   version: number | null;
   serverRecord: Record<string, unknown> | null;
   conflictId: UUID | null;
-  error: { code: ErrorCode; message: string } | null;
+  error: { code: ErrorCode; message: string; details?: unknown[] } | null;
   /** true si se aplicó con fusión automática por campos. */
   merged?: boolean;
 }
@@ -556,6 +556,8 @@ export interface SyncPullResponse {
   changes: SyncChange[];
   cursor: string;
   hasMore: boolean;
+  /** El servidor se restauró desde una copia: esta página empieza desde cero y conviene reenviar lo que falte. */
+  reset?: boolean;
 }
 
 // ------------------------------------------------------------------ Rotación

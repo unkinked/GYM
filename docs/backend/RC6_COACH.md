@@ -130,8 +130,8 @@ Otras variables, con sus valores por defecto, en `backend/.env.example`:
 
 | Variable | Valor por defecto |
 |---|---|
-| `COACH_AI_MODEL` | `llama-3.1-8b-instant` (**verifica que el modelo exista en la consola de Groq antes de activarlo**) |
-| `COACH_AI_TIMEOUT_MS` | 8000 |
+| `COACH_AI_MODEL` | `openai/gpt-oss-20b` (el anterior, `llama-3.1-8b-instant`, fue retirado por Groq el 16-08-2026; si sigue en `.env`, el servidor usa el nuevo) |
+| `COACH_AI_TIMEOUT_MS` | 15000 |
 | `COACH_AI_PER_MINUTE` | 4 |
 | `COACH_AI_PER_DAY` | 40 |
 
@@ -187,11 +187,12 @@ El mensaje solo contiene estos campos:
 ### 3.5 Validación y fallos
 
 Cualquiera de estos casos produce la explicación local, sin error para el usuario:
-- La respuesta no es JSON válido o no cumple el esquema estricto `{explicacion, propuestas[≤3]}`.
-- Una propuesta usa una clave no incluida en `allowedChanges` o un valor fuera de rango. Los rangos son los mismos que valida `PATCH /preferences`.
+- La respuesta no es JSON válido o no trae `explicacion`.
 - El texto incluye enlaces, etiquetas HTML o cifras de carga (kg, lb, kilos, libras). La IA no recibió cargas, así que cualquier cifra sería inventada.
 - **Cuota agotada (429):** el servidor espera lo que indique `Retry-After` (60 s si no lo indica, como máximo 1 h) sin volver a llamar.
-- **Tiempo de espera** agotado, **límite por minuto o por día** alcanzado, error de red o error HTTP.
+- **Tiempo de espera** agotado, **límite por minuto o por día** alcanzado, clave rechazada (`invalid_key`), modelo no disponible (`model_unavailable`), error de red (`network`) u otro error HTTP. La app muestra el motivo en español y el servidor lo anota en su registro de eventos, sin contenido ni clave.
+
+Una propuesta con una clave no incluida en `allowedChanges`, un valor fuera de rango o un formato incorrecto se descarta sin perder la explicación. Los rangos son los mismos que valida `PATCH /preferences`.
 
 Las propuestas iguales al valor actual o repetidas se descartan. Una petición idéntica dentro de 10 minutos sale de la caché (`cached: true`) y no gasta cuota. Revocar el consentimiento vacía la caché de ese usuario. El registro del servidor no guarda contenido de las peticiones ni de las respuestas.
 

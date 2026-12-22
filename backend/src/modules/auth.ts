@@ -78,9 +78,13 @@ export function invalidatePairingCodes(db: DB): number {
   return Number(run(db, 'UPDATE pairing_codes SET expires_at = ? WHERE used_at IS NULL AND expires_at > ?', past, nowIso()).changes);
 }
 
-function issueTokens(db: DB, cfg: Config, userId: string, deviceId: string) {
+/** Margen para repetir una renovación cuya respuesta se perdió (corte de red). */
+export const REFRESH_GRACE_MS = 5 * 60_000;
+/** Sucesor determinista de un refresh token: repetir la renovación devuelve el mismo, sin guardarlo en claro ni crear sesiones paralelas. */
+const nextRefreshToken = (current: string, secret: string) => createHmac('sha256', secret).update(`refresh:${current}`).digest('base64url');
+
+function issueTokens(db: DB, cfg: Config, userId: string, deviceId: string, refreshToken = randomBytes(32).toString('base64url')) {
   const access = signJwt({ sub: userId, did: deviceId, typ: 'access' }, cfg.JWT_SECRET, cfg.ACCESS_TOKEN_TTL_SECONDS);
-  const refreshToken = randomBytes(32).toString('base64url');
   const refreshExp = new Date(Date.now() + cfg.REFRESH_TOKEN_TTL_DAYS * 86400000).toISOString();
   const id = uuid();
   run(db, 'INSERT INTO refresh_tokens (id, token_hash, user_id, device_id, expires_at, created_at) VALUES (?,?,?,?,?,?)', id, sha256(refreshToken), userId, deviceId, refreshExp, nowIso());
@@ -179,21 +183,31 @@ export function authRoutes(app: FastifyInstance, db: DB, cfg: Config, remote = f
 
   app.post('/auth/refresh', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req) => {
     const body = parse(z.object({ refreshToken: z.string().min(10) }), req.body);
-    return ok(transaction(db, () => {
+    const result = transaction(db, () => {
       const t = get(db, 'SELECT * FROM refresh_tokens WHERE token_hash = ?', sha256(body.refreshToken));
       if (!t) throw unauthorized('Refresh token inválido');
+      const nextToken = nextRefreshToken(body.refreshToken, cfg.JWT_SECRET);
       if (t.revoked_at) {
-        // Reutilización de un token rotado ⇒ posible robo: revocar toda la cadena del dispositivo
+        // Respuesta perdida: el token inmediatamente anterior, dentro del margen, recibe otra vez el mismo sucesor
+        const next = get(db, 'SELECT expires_at FROM refresh_tokens WHERE id = ? AND token_hash = ? AND revoked_at IS NULL', t.replaced_by, sha256(nextToken));
+        if (next && Date.now() - Date.parse(String(t.revoked_at)) <= REFRESH_GRACE_MS) {
+          const access = signJwt({ sub: t.user_id, did: t.device_id, typ: 'access' }, cfg.JWT_SECRET, cfg.ACCESS_TOKEN_TTL_SECONDS);
+          return { accessToken: access.token, accessTokenExpiresAt: new Date(access.exp * 1000).toISOString(), refreshToken: nextToken, refreshTokenExpiresAt: String(next.expires_at), userId: String(t.user_id), deviceId: String(t.device_id) };
+        }
+        // Reutilización de un token rotado ⇒ posible robo: revocar toda la cadena del dispositivo.
+        // El error se lanza fuera de la transacción: dentro, el ROLLBACK desharía la revocación.
         run(db, 'UPDATE refresh_tokens SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL', nowIso(), t.device_id);
-        throw unauthorized('Refresh token reutilizado; inicia la vinculación de nuevo');
+        return { reused: true as const };
       }
       if (String(t.expires_at) < nowIso()) throw unauthorized('Refresh token expirado');
       const dev = get(db, 'SELECT revoked_at FROM devices WHERE id = ?', t.device_id);
       if (!dev || dev.revoked_at) throw unauthorized('Dispositivo revocado');
-      const next = issueTokens(db, cfg, String(t.user_id), String(t.device_id));
+      const next = issueTokens(db, cfg, String(t.user_id), String(t.device_id), nextToken);
       run(db, 'UPDATE refresh_tokens SET revoked_at = ?, replaced_by = ? WHERE id = ?', nowIso(), next.tokenId, t.id);
       return next.data;
-    }));
+    });
+    if ('reused' in result) throw unauthorized('Refresh token reutilizado; inicia la vinculación de nuevo');
+    return ok(result);
   });
 
   app.post('/auth/logout', async (req) => {

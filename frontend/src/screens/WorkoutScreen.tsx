@@ -33,13 +33,16 @@ import { Input } from '@/design-system/Input';
 import { ExerciseSwapSheet } from '@/components/ExerciseSwapSheet';
 import { ExerciseMediaPlayer } from '@/components/exercise-media/ExerciseMediaPlayer';
 import { TechniqueGuideSheet } from '@/components/TechniqueGuideSheet';
+import { SetNumberInput } from '@/components/SetNumberInput';
 import { WeightPickerSheet, type WeightSelectionResult } from '@/components/WeightPickerSheet';
 import { catalogRepo } from '@/repositories/catalogRepo';
 import { routineRepo, type RoutineFull } from '@/repositories/routineRepo';
 import { workoutRepo } from '@/repositories/workoutRepo';
 import { useAppStore } from '@/state/useAppStore';
 import { useWorkoutStore } from '@/state/useWorkoutStore';
+import { useDraft } from '@/utils/useDraft';
 import { formatDurationSeconds, getIsoWeekday, normalizeText, WEEKDAYS_ES } from '@/utils/dates';
+import { pendingWrites } from '@/utils/serial';
 import { formatWeight, kgToLb, lbToKg } from '@/utils/weights';
 
 const SET_TYPE_META: Record<SetType, { short: string; label: string; color: string }> = {
@@ -60,6 +63,18 @@ const SET_TYPE_ORDER: SetType[] = [
   'skipped',
 ];
 
+/** Cargas que no necesitan un peso escrito para tener sentido. */
+const LOAD_WITHOUT_WEIGHT = new Set(['bodyweight', 'bodyweight_plus', 'machine_level', 'time_distance', 'band', 'unknown']);
+const isTimed = (ex: Exercise | null) => ['time', 'time_distance', 'weight_time'].includes(ex?.trackingMode ?? '');
+
+const ExerciseNoteInput: React.FC<{ notes: string; onSave: (notes: string) => void }> = ({ notes, onSave }) => {
+  const draft = useDraft(notes, (text) => {
+    if (text !== notes) onSave(text);
+    return true;
+  });
+  return <Input placeholder="Nota rápida para este ejercicio hoy..." {...draft} />;
+};
+
 export const WorkoutScreen: React.FC = () => {
   const { preferences, settings, updateSettings, pushSubView, showToast, bumpDataVersion } =
     useAppStore();
@@ -67,6 +82,8 @@ export const WorkoutScreen: React.FC = () => {
     activeWorkout,
     currentExerciseIndex,
     lastUndo,
+    restTimer,
+    loading: starting,
     startFromRoutineDay,
     startEmptyWorkout,
     setCurrentExerciseIndex,
@@ -78,7 +95,7 @@ export const WorkoutScreen: React.FC = () => {
     deleteSet,
     addExercise,
     replaceExercise,
-    removeExercise,
+    stopExerciseForDiscomfort,
     updateExerciseNotes,
     undoLastAction,
     pauseWorkout,
@@ -119,9 +136,10 @@ export const WorkoutScreen: React.FC = () => {
     setDifficulty(null);
   }, [activeWorkout?.workout.id]);
   const [finishing, setFinishing] = useState(false);
+  const [incompleteSet, setIncompleteSet] = useState<{ weId: string; ex: Exercise; set: WorkoutSet; missing: 'weight' | 'reps' } | null>(null);
 
   // Gestos táctiles (swipe horizontal para cambiar de ejercicio en Modo Enfoque)
-  const touchStartX = useRef<number | null>(null);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
@@ -270,6 +288,7 @@ export const WorkoutScreen: React.FC = () => {
               <Button
                 size="lg"
                 fullWidth
+                loading={starting}
                 onClick={() =>
                   void startFromRoutineDay(
                     todayDay.name,
@@ -297,6 +316,7 @@ export const WorkoutScreen: React.FC = () => {
           variant="secondary"
           size="lg"
           fullWidth
+          disabled={starting}
           onClick={() => void startEmptyWorkout('Entrenamiento libre')}
         >
           <Plus className="h-5 w-5 text-[var(--tg-accent)]" />
@@ -384,7 +404,20 @@ export const WorkoutScreen: React.FC = () => {
   const isFirstOfSuperset = supersetPeers.length > 1 && supersetPeers[0].e.id === currentWe?.id;
   const nextSupersetPeerIdx = isFirstOfSuperset ? supersetPeers[1].i : null;
 
-  const handleToggleSet = async (weId: string, ex: Exercise | null, set: WorkoutSet) => {
+  const handleToggleSet = async (weId: string, ex: Exercise | null, set: WorkoutSet, confirmed = false) => {
+    if (!set.completed && ex && !confirmed) {
+      // Lo recién escrito puede estar guardándose todavía
+      await pendingWrites();
+      const fresh = useWorkoutStore.getState().activeWorkout?.exercises
+        .find((e) => e.id === weId)?.sets.find((s) => s.id === set.id) ?? set;
+      const missing = fresh.weightValue === null && !LOAD_WITHOUT_WEIGHT.has(fresh.loadType)
+        ? 'weight' as const
+        : !fresh.reps && !isTimed(ex) ? 'reps' as const : null;
+      if (missing) {
+        setIncompleteSet({ weId, ex, set: fresh, missing });
+        return;
+      }
+    }
     const exName = ex?.name ?? 'Ejercicio';
     const restSec = getRestSecondsFor(weId, ex);
     const completing = !set.completed;
@@ -475,10 +508,10 @@ export const WorkoutScreen: React.FC = () => {
     }
     if (s.loadType === 'bodyweight') return { main: 'Corp.' };
     if (s.loadType === 'bodyweight_plus') {
-      return { main: `+${formatWeight(s.weightValue ?? 0, 1)} ${s.weightUnit ?? 'kg'}` };
+      return { main: `+${formatWeight(s.weightValue ?? 0, 2)} ${s.weightUnit ?? 'kg'}` };
     }
     if (s.loadType === 'assisted') {
-      return { main: `-${formatWeight(s.weightValue ?? 0, 1)} ${s.weightUnit ?? 'kg'}` };
+      return { main: `-${formatWeight(s.weightValue ?? 0, 2)} ${s.weightUnit ?? 'kg'}` };
     }
     if (s.loadType === 'unknown') return { main: 'Desc.' };
     if (s.weightValue === null) return { main: 'Peso' };
@@ -488,7 +521,7 @@ export const WorkoutScreen: React.FC = () => {
         ? `${formatWeight(lbToKg(s.weightValue), 1)} kg`
         : `${formatWeight(kgToLb(s.weightValue), 0)} lb`
       : undefined;
-    return { main: `${formatWeight(s.weightValue, 1)} ${unit}`, sub };
+    return { main: `${formatWeight(s.weightValue, 2)} ${unit}`, sub };
   };
 
   const renderSetRow = (
@@ -500,7 +533,7 @@ export const WorkoutScreen: React.FC = () => {
   ) => {
     const prevText =
       prev && prev.weightValue !== null && prev.reps !== null
-        ? `${formatWeight(prev.weightValue, 0)}×${prev.reps}`
+        ? `${formatWeight(prev.weightValue, 2)}×${prev.reps}`
         : '—';
     const typeMeta = SET_TYPE_META[s.setType];
     const wLabel = formatSetWeightLabel(s);
@@ -565,32 +598,24 @@ export const WorkoutScreen: React.FC = () => {
           </button>
 
           {/* Reps */}
-          <input
-            type="number"
-            inputMode="numeric"
-            aria-label={`Repeticiones serie ${idx + 1}`}
-            value={s.reps ?? ''}
-            placeholder="0"
-            onChange={(e) =>
-              void updateSet(s.id, {
-                reps: e.target.value === '' ? null : Number(e.target.value),
-              })
-            }
+          <SetNumberInput
+            key={isTimed(ex) ? 'min' : 'reps'}
+            label={`${isTimed(ex) ? 'Minutos' : 'Repeticiones'} serie ${idx + 1}`}
+            value={isTimed(ex) ? (s.durationSeconds === null ? null : Number((s.durationSeconds / 60).toFixed(2))) : s.reps}
+            max={isTimed(ex) ? 600 : 500}
+            integer={!isTimed(ex)}
+            placeholder={isTimed(ex) ? 'min' : '0'}
+            onSave={(n) => void updateSet(s.id, isTimed(ex) ? { durationSeconds: n === null ? null : Math.round(n * 60) } : { reps: n })}
             className="h-10 w-full rounded-[10px] bg-[var(--tg-surface)] border border-[var(--tg-border)] text-center font-display text-[15px] font-bold text-[var(--tg-text)] tabular-nums focus:outline-none focus:border-[var(--tg-accent)]"
           />
 
           {/* RIR */}
-          <input
-            type="number"
-            inputMode="numeric"
-            aria-label={`RIR serie ${idx + 1}`}
-            value={s.rir ?? ''}
+          <SetNumberInput
+            label={`RIR serie ${idx + 1}`}
+            value={s.rir}
+            max={10}
             placeholder="—"
-            onChange={(e) =>
-              void updateSet(s.id, {
-                rir: e.target.value === '' ? null : Number(e.target.value),
-              })
-            }
+            onSave={(n) => void updateSet(s.id, { rir: n })}
             className="h-10 w-full rounded-[10px] bg-[var(--tg-surface)] border border-[var(--tg-border)] text-center text-[13px] font-bold text-[var(--tg-text-secondary)] tabular-nums focus:outline-none focus:border-[var(--tg-accent)]"
           />
 
@@ -670,16 +695,21 @@ export const WorkoutScreen: React.FC = () => {
 
   return (
     <div
-      className="px-4 pt-safe pb-[160px] space-y-3.5 animate-tg-fade"
+      // Con el temporizador abierto se deja sitio para poder subir la botonera por encima
+      className={`px-4 pt-safe space-y-3.5 animate-tg-fade ${restTimer && !restTimer.minimized ? 'pb-[340px]' : 'pb-[160px]'}`}
       onTouchStart={(e) => {
-        touchStartX.current = e.touches[0]?.clientX ?? null;
+        // Las hojas abiertas son portales: sus toques llegan aquí, pero no están dentro de esta pantalla
+        const target = e.target as HTMLElement;
+        const usable = e.currentTarget.contains(target) && !target.closest('input, select, .overflow-x-auto');
+        touchStart.current = usable && e.touches[0] ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
       }}
       onTouchEnd={(e) => {
-        if (viewMode !== 'focus' || touchStartX.current === null) return;
-        const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
-        const delta = endX - touchStartX.current;
-        touchStartX.current = null;
-        if (Math.abs(delta) > 75) {
+        const from = touchStart.current;
+        const to = e.changedTouches[0];
+        touchStart.current = null;
+        if (viewMode !== 'focus' || !from || !to) return;
+        const delta = to.clientX - from.x;
+        if (Math.abs(delta) > 75 && Math.abs(delta) > 1.5 * Math.abs(to.clientY - from.y)) {
           if (delta < 0 && currentExerciseIndex < activeWorkout.exercises.length - 1) {
             setCurrentExerciseIndex(currentExerciseIndex + 1);
           } else if (delta > 0 && currentExerciseIndex > 0) {
@@ -1086,7 +1116,7 @@ export const WorkoutScreen: React.FC = () => {
                 <span className="text-center">Ser</span>
                 <span>Ant.</span>
                 <span className="text-center">Peso</span>
-                <span className="text-center">Reps</span>
+                <span className="text-center">{isTimed(currentExercise) ? 'Min' : 'Reps'}</span>
                 <span className="text-center">RIR</span>
                 <span className="text-center">Ok</span>
               </div>
@@ -1122,10 +1152,10 @@ export const WorkoutScreen: React.FC = () => {
               </div>
             </Card>
 
-            <Input
-              placeholder="Nota rápida para este ejercicio hoy..."
-              value={currentWe.notes ?? ''}
-              onChange={(e) => void updateExerciseNotes(currentWe.id, e.target.value)}
+            <ExerciseNoteInput
+              key={currentWe.id}
+              notes={currentWe.notes ?? ''}
+              onSave={(notes) => void updateExerciseNotes(currentWe.id, notes)}
             />
 
             {/* Botonera principal ergonómica para una sola mano */}
@@ -1205,6 +1235,8 @@ export const WorkoutScreen: React.FC = () => {
           initialLoadType={weightPickerCtx.set.loadType}
           initialEntryMode={weightPickerCtx.set.weightEntryMode}
           laterality={weightPickerCtx.ex.laterality}
+          exerciseId={weightPickerCtx.ex.id}
+          machineId={activeWorkout.exercises.find((e) => e.id === weightPickerCtx.set.workoutExerciseId)?.machineId ?? null}
           initialMachineLevel={weightPickerCtx.set.machineLevel}
           onConfirm={(res) => void handleApplyWeight(res)}
         />
@@ -1226,8 +1258,8 @@ export const WorkoutScreen: React.FC = () => {
             showToast(`Cambiado a ${newEx.name}.`, 'success');
           }}
           onStopForDiscomfort={(note) => {
-            void removeExercise(currentWe.id);
-            showToast(`Ejercicio detenido. ${note}`, 'warning');
+            void stopExerciseForDiscomfort(currentWe.id);
+            showToast(`Ejercicio detenido; tus series hechas se conservan. ${note}`, 'warning');
           }}
         />
       )}
@@ -1292,15 +1324,38 @@ export const WorkoutScreen: React.FC = () => {
         title="Finalizar entrenamiento"
         subtitle={`${totalCompletedSets} de ${totalPlannedSets} series · ${formatDurationSeconds(elapsedSeconds)}`}
         footer={
-          <Button fullWidth size="lg" loading={finishing} onClick={() => void handleFinishConfirm()}>
-            <Check className="h-5 w-5" />
-            <span>
-              {settings.cooldownEnabled ? 'Continuar a Vuelta a la calma' : 'Guardar entrenamiento'}
-            </span>
-          </Button>
+          totalCompletedSets === 0 ? (
+            <Button
+              variant="danger"
+              fullWidth
+              size="lg"
+              onClick={() => {
+                setFinishOpen(false);
+                setDiscardOpen(true);
+              }}
+            >
+              <span>Descartar sesión vacía</span>
+            </Button>
+          ) : (
+            <Button fullWidth size="lg" loading={finishing} onClick={() => void handleFinishConfirm()}>
+              <Check className="h-5 w-5" />
+              <span>
+                {settings.cooldownEnabled ? 'Continuar a Vuelta a la calma' : 'Guardar entrenamiento'}
+              </span>
+            </Button>
+          )
         }
       >
         <div className="space-y-4">
+          {totalCompletedSets === 0 ? (
+            <p className="text-[13px] text-[#FFAD42]">
+              No has marcado ninguna serie. Cierra esta ventana y pulsa ✓ en las que hiciste: sin series no hay nada que guardar.
+            </p>
+          ) : totalCompletedSets < totalPlannedSets && (
+            <p className="text-[13px] text-[var(--tg-text-secondary)]">
+              Quedan {totalPlannedSets - totalCompletedSets} series sin marcar; no contarán en tu historial.
+            </p>
+          )}
           {[
             { label: 'Energía', val: energy, set: setEnergy },
             { label: 'Fatiga', val: fatigue, set: setFatigue },
@@ -1331,6 +1386,28 @@ export const WorkoutScreen: React.FC = () => {
           />
         </div>
       </BottomSheet>
+
+      <ConfirmDialog
+        open={incompleteSet !== null}
+        title={incompleteSet?.missing === 'weight' ? '¿Serie sin peso?' : '¿Serie sin repeticiones?'}
+        description={
+          incompleteSet?.missing === 'weight'
+            ? 'No has indicado el peso. Sin él, esta serie no contará en el volumen ni en tus récords.'
+            : 'No has indicado cuántas repeticiones hiciste. Sin ellas, esta serie no contará en el volumen.'
+        }
+        confirmLabel="Marcar así"
+        cancelLabel={incompleteSet?.missing === 'weight' ? 'Poner peso' : 'Corregir'}
+        onConfirm={() => {
+          const p = incompleteSet;
+          setIncompleteSet(null);
+          if (p) void handleToggleSet(p.weId, p.ex, p.set, true);
+        }}
+        onCancel={() => {
+          const p = incompleteSet;
+          setIncompleteSet(null);
+          if (p?.missing === 'weight') setWeightPickerCtx({ set: p.set, ex: p.ex });
+        }}
+      />
 
       <ConfirmDialog
         open={discardOpen}

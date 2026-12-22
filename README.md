@@ -12,6 +12,14 @@ Aplicación Android de entrenamiento y servidor personal para Windows. Clona est
 
 ## Preparación desde la raíz
 
+En Windows, clona con las rutas largas activadas. Sin ello, Git no puede crear algunos archivos de `frontend/android`:
+
+~~~powershell
+git clone -c core.longpaths=true <url-del-repositorio>
+~~~
+
+En un clon ya existente, actívalas con `git config core.longpaths true`.
+
 Usa Node.js 22.13 o posterior y npm. En PowerShell ejecuta:
 
 ~~~powershell

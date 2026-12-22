@@ -1,6 +1,6 @@
 /**
  * Copias de seguridad (base + fotos privadas + manifiesto con sha256).
- *   npm run backup                  crea una copia y rota según BACKUP_KEEP
+ *   npm run backup                  crea una copia y rota según BACKUP_KEEP (por clase: automáticas, manuales y previas)
  *   npm run backup -- --list        lista las copias
  *   npm run backup -- --verify <nombre>   verifica integridad y sha256
  */
@@ -11,7 +11,7 @@ import { createBackup, listBackups, pruneBackups, resolveBackup, verifyBackup } 
 const cfg = loadConfig();
 const args = process.argv.slice(2);
 if (args[0] === '--list') {
-  for (const b of listBackups(cfg.BACKUP_DIR)) console.log(`${b.name}\t${b.kind}\t${b.sizeBytes} bytes\tfotos: ${b.hasPhotos ? 'sí' : 'no'}`);
+  for (const b of listBackups(cfg.BACKUP_DIR)) console.log(`${b.name}\t${b.kind}\t${b.sizeBytes} bytes\tfotos: ${b.hasPhotos ? 'sí' : 'no'}${b.damaged ? '\tDAÑADA' : ''}`);
   process.exit(0);
 }
 if (args[0] === '--verify') {

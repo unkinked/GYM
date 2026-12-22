@@ -23,6 +23,7 @@ import {
 import { db } from '@/persistence/db';
 import { calculateEffectiveLoadKg, estimate1RM, toKg } from '@/utils/weights';
 import { nowIso } from '@/utils/uuid';
+import { serial, pendingWrites } from '@/utils/serial';
 import { softDeleteSynced, upsertSynced } from './baseRepo';
 import { profileRepo } from './profileRepo';
 import { rotationRepo } from './rotationRepo';
@@ -31,6 +32,50 @@ export interface WorkoutFull {
   workout: Workout;
   exercises: Array<WorkoutExercise & { sets: WorkoutSet[] }>;
 }
+
+interface StartWorkoutParams {
+  title: string;
+  routineDayId?: string | null;
+  routineExercises?: RoutineExercise[];
+  preferredUnit?: WeightUnit;
+  startedAt?: string;
+  applyRotation?: boolean;
+}
+
+const toSummarySets = (wf: WorkoutFull): SummarySet[] =>
+  wf.exercises.flatMap((we) =>
+    we.sets.map((s) => ({
+      id: s.id,
+      exerciseId: we.exerciseId,
+      setType: s.setType,
+      warmupKind: s.warmupKind ?? null,
+      reps: s.reps,
+      weightKg: s.weightKg,
+      effectiveLoadKg: s.effectiveLoadKg,
+      completed: s.completed,
+      verificationStatus: s.verificationStatus,
+      durationSeconds: s.durationSeconds,
+      loadType: s.loadType,
+      restSeconds: s.restSeconds ?? null,
+    })),
+  );
+
+/**
+ * Una polea elegida desde su escala se guardaba como «machine_weight» y lo importado de Hevy como «external»:
+ * son la misma carga y deben servir de historial.
+ */
+const sameLoad = (a: string, b: string) => {
+  const family = (t: string) => (t === 'cable' || t === 'machine_weight' ? 'stack' : t);
+  const weighted = (t: string) => ['stack', 'barbell', 'dumbbell', 'smith'].includes(family(t));
+  return family(a) === family(b) || (a === 'external' && weighted(b)) || (b === 'external' && weighted(a));
+};
+
+async function exerciseOf(workoutExerciseId: string) {
+  const we = await db.workoutExercises.get(workoutExerciseId);
+  return we ? db.exercises.get(we.exerciseId) : undefined;
+}
+
+let starting: Promise<WorkoutFull> | null = null;
 
 export const workoutRepo = {
   async listWorkouts(): Promise<Workout[]> {
@@ -127,21 +172,35 @@ export const workoutRepo = {
       const sets = (await db.workoutSets.where('workoutExerciseId').equals(we.id).toArray())
         .filter(s => !s.deletedAt && s.completed && s.verificationStatus === 'verified' &&
           ['normal','failure'].includes(s.setType) && (!exercise ||
-            (s.loadType === exercise.loadType && s.weightEntryMode === exercise.weightEntryMode)))
+            (sameLoad(s.loadType, exercise.loadType) && s.weightEntryMode === exercise.weightEntryMode)))
         .sort((a, b) => a.position - b.position);
       if (sets.length > 0) return sets;
     }
     return [];
   },
 
-  async startWorkout(params: {
-    title: string;
-    routineDayId?: string | null;
-    routineExercises?: RoutineExercise[];
-    preferredUnit?: WeightUnit;
-    startedAt?: string;
-    applyRotation?: boolean;
-  }): Promise<WorkoutFull> {
+  /** Máquina usada la última vez en este ejercicio, si sigue existiendo. */
+  async getLastMachineId(exerciseId: string): Promise<string | null> {
+    const entries = (await db.workoutExercises.where('exerciseId').equals(exerciseId).toArray())
+      .filter((we) => !we.deletedAt && we.machineId);
+    if (!entries.length) return null;
+    const finished = new Map((await this.listFinishedWorkouts()).map((w) => [w.id, w.startedAt]));
+    const last = entries
+      .filter((we) => finished.has(we.workoutId))
+      .sort((a, b) => finished.get(b.workoutId)!.localeCompare(finished.get(a.workoutId)!))[0];
+    const machine = last?.machineId ? await db.machines.get(last.machineId) : undefined;
+    return machine && !machine.deletedAt ? machine.id : null;
+  },
+
+  /** Sólo puede haber un entrenamiento abierto: si ya hay uno (o se tocó dos veces), se devuelve ese. */
+  async startWorkout(params: StartWorkoutParams): Promise<WorkoutFull> {
+    starting ??= (async () => (await this.getActiveWorkout()) ?? this.createWorkout(params))().finally(() => {
+      starting = null;
+    });
+    return starting;
+  },
+
+  async createWorkout(params: StartWorkoutParams): Promise<WorkoutFull> {
     const ts = params.startedAt ?? nowIso();
     const prefs = await profileRepo.getPreferences();
     const unit = params.preferredUnit ?? prefs.weightUnit;
@@ -239,6 +298,7 @@ export const workoutRepo = {
       for (const entry of entries) {
         const exercise = await db.exercises.get(entry.exerciseId);
         if (!exercise) continue;
+        const machineId = await this.getLastMachineId(exercise.id);
 
         const we = await upsertSynced<WorkoutExercise>(
           db.workoutExercises,
@@ -250,13 +310,13 @@ export const workoutRepo = {
             routineExerciseId: re.id,
             position: pos++,
             supersetGroup: re.supersetGroup,
-            machineId: null,
+            machineId,
             notes: re.notes,
           },
         );
 
         // Historial y pesos sugeridos siempre por ejercicio REAL (exercise.id), nunca heredados del original
-        const prevSets = await this.getPreviousExerciseSets(exercise.id, workout.id);
+        const prevSets = await this.getPreviousExerciseSets(exercise.id, workout.id, machineId);
         const sets: WorkoutSet[] = [];
 
         for (let s = 0; s < entry.setsCount; s++) {
@@ -319,7 +379,8 @@ export const workoutRepo = {
     const exercise = await db.exercises.get(exerciseId);
     const prefs = await profileRepo.getPreferences();
     const bodyweightKg = await profileRepo.getLatestWeightKg();
-    const prevSets = await this.getPreviousExerciseSets(exerciseId, workoutId);
+    const machineId = await this.getLastMachineId(exerciseId);
+    const prevSets = await this.getPreviousExerciseSets(exerciseId, workoutId, machineId);
 
     const we = await upsertSynced<WorkoutExercise>(
       db.workoutExercises,
@@ -331,7 +392,7 @@ export const workoutRepo = {
         routineExerciseId: null,
         position,
         supersetGroup: null,
-        machineId: null,
+        machineId,
         notes: null,
       },
     );
@@ -450,20 +511,24 @@ export const workoutRepo = {
   },
 
   async updateCoachEntry(id: string, patch: Pick<Partial<WorkoutExercise>, 'machineId' | 'discomfort'>) {
-    const entry = await db.workoutExercises.get(id);
-    if (!entry || entry.deletedAt) return;
-    await upsertSynced<WorkoutExercise>(db.workoutExercises, 'workoutExercises', 'workout-exercises', { ...entry, ...patch });
+    await serial(id, async () => {
+      const entry = await db.workoutExercises.get(id);
+      if (!entry || entry.deletedAt) return;
+      await upsertSynced<WorkoutExercise>(db.workoutExercises, 'workoutExercises', 'workout-exercises', { ...entry, ...patch });
+    });
   },
 
   async updateWorkoutExerciseNotes(workoutExerciseId: string, notes: string): Promise<void> {
-    const existing = await db.workoutExercises.get(workoutExerciseId);
-    if (!existing) return;
-    await upsertSynced<WorkoutExercise>(
-      db.workoutExercises,
-      'workoutExercises',
-      'workout-exercises',
-      { ...existing, notes },
-    );
+    await serial(workoutExerciseId, async () => {
+      const existing = await db.workoutExercises.get(workoutExerciseId);
+      if (!existing || existing.deletedAt) return;
+      await upsertSynced<WorkoutExercise>(
+        db.workoutExercises,
+        'workoutExercises',
+        'workout-exercises',
+        { ...existing, notes },
+      );
+    });
   },
 
   async removeWorkoutExercise(workoutExerciseId: string): Promise<void> {
@@ -475,20 +540,29 @@ export const workoutRepo = {
     );
   },
 
+  /** Deshace la eliminación de un ejercicio de la sesión. */
+  async restoreWorkoutExercise(workoutExerciseId: string): Promise<void> {
+    const existing = await db.workoutExercises.get(workoutExerciseId);
+    if (!existing?.deletedAt) return;
+    await upsertSynced<WorkoutExercise>(db.workoutExercises, 'workoutExercises', 'workout-exercises', { ...existing, deletedAt: null });
+  },
+
   async addSet(workoutExerciseId: string, copyFrom?: WorkoutSet): Promise<WorkoutSet> {
     const existingSets = (await db.workoutSets.where('workoutExerciseId').equals(workoutExerciseId).toArray())
       .filter((s) => !s.deletedAt);
     const prefs = await profileRepo.getPreferences();
+    const exercise = await exerciseOf(workoutExerciseId);
 
     return upsertSynced<WorkoutSet>(db.workoutSets, 'workoutSets', 'workout-sets', {
       workoutExerciseId,
-      position: existingSets.length,
+      // Tras borrar series quedan huecos: contar cuántas hay la metería en medio
+      position: Math.max(-1, ...existingSets.map((s) => s.position)) + 1,
       setType: copyFrom?.setType ?? 'normal',
       weightValue: copyFrom?.weightValue ?? null,
       weightUnit: copyFrom?.weightUnit ?? prefs.weightUnit,
       weightKg: copyFrom?.weightKg ?? null,
-      weightEntryMode: copyFrom?.weightEntryMode ?? 'total',
-      loadType: copyFrom?.loadType ?? 'external',
+      weightEntryMode: copyFrom?.weightEntryMode ?? exercise?.weightEntryMode ?? 'total',
+      loadType: copyFrom?.loadType ?? exercise?.loadType ?? 'external',
       machineLevel: copyFrom?.machineLevel ?? null,
       bodyweightKg: copyFrom?.bodyweightKg ?? null,
       assistKg: copyFrom?.assistKg ?? null,
@@ -510,8 +584,17 @@ export const workoutRepo = {
     setId: string,
     patch: Partial<Omit<WorkoutSet, 'id' | 'version' | 'createdAt' | 'updatedAt' | 'deletedAt'>>,
   ): Promise<WorkoutSet | null> {
+    return serial(setId, () => this.writeSet(setId, patch));
+  },
+
+  async writeSet(
+    setId: string,
+    patch: Partial<Omit<WorkoutSet, 'id' | 'version' | 'createdAt' | 'updatedAt' | 'deletedAt'>>,
+  ): Promise<WorkoutSet | null> {
     const existing = await db.workoutSets.get(setId);
     if (!existing) return null;
+    // Un guardado tardío no debe revivir una serie borrada
+    if (existing.deletedAt && !('deletedAt' in patch)) return null;
 
     const nextUnit = patch.weightUnit ?? existing.weightUnit ?? 'kg';
     const nextValue = patch.weightValue !== undefined ? patch.weightValue : existing.weightValue;
@@ -536,6 +619,7 @@ export const workoutRepo = {
             weightValue: nextValue,
             weightUnit: nextUnit,
             weightEntryMode: nextEntryMode,
+            laterality: (await exerciseOf(existing.workoutExerciseId))?.laterality,
             bodyweightKg: nextBw,
             assistKg: nextAssist,
             addedKg: nextAdded,
@@ -552,7 +636,7 @@ export const workoutRepo = {
   },
 
   async deleteSet(setId: string): Promise<void> {
-    await softDeleteSynced(db.workoutSets, 'workoutSets', 'workout-sets', setId);
+    await serial(setId, () => softDeleteSynced(db.workoutSets, 'workoutSets', 'workout-sets', setId));
   },
 
   async pauseWorkout(workoutId: string): Promise<Workout | null> {
@@ -589,6 +673,93 @@ export const workoutRepo = {
     });
   },
 
+  /** Series programadas y sesión equivalente anterior con las que se compara el resumen (regla §8 del contrato). */
+  async summaryContext(full: WorkoutFull): Promise<{ plannedSets: number | null; prevFull: WorkoutFull | null }> {
+    const { workout } = full;
+    let plannedSets: number | null = null;
+    if (workout.routineDayId) {
+      const routineExs = (await db.routineExercises.where('routineDayId').equals(workout.routineDayId).toArray())
+        .filter((re) => !re.deletedAt && re.isActive);
+      plannedSets = routineExs.reduce((acc, re) => acc + (re.setsMin ?? 0), 0) || null;
+    }
+    const prev = (await this.listFinishedWorkouts()).find(
+      (w) =>
+        w.id !== workout.id && w.startedAt < workout.startedAt &&
+        ((workout.routineDayId && w.routineDayId === workout.routineDayId) ||
+          w.title.toLowerCase() === workout.title.toLowerCase()),
+    );
+    return { plannedSets, prevFull: prev ? await this.getWorkoutFull(prev.id) : null };
+  },
+
+  /** Recalcula resumen y récords de un entrenamiento terminado cuyas series se corrigieron. */
+  async recalculateFinishedWorkout(workoutId: string): Promise<Workout | null> {
+    const full = await this.getWorkoutFull(workoutId);
+    if (!full || full.workout.status !== 'finished' || !full.workout.endedAt) return null;
+    const w = full.workout;
+    const { plannedSets, prevFull } = await this.summaryContext(full);
+    const sets = toSummarySets(full);
+    const updated = await upsertSynced<Workout>(db.workouts, 'workouts', 'workouts', {
+      ...w,
+      summary: summarizeWorkout({
+        startedAt: w.startedAt,
+        endedAt: w.endedAt!,
+        pausedSeconds: w.pausedSeconds,
+        sets,
+        plannedSets,
+        previous: prevFull ? { workoutId: prevFull.workout.id, sets: toSummarySets(prevFull) } : null,
+        feelings: { energy: w.energy, fatigue: w.fatigue, difficulty: w.difficulty },
+        warmupSeconds: w.warmupSeconds ?? null,
+        cooldownSeconds: w.cooldownSeconds ?? null,
+        newRecords: (w.summary?.newRecords ?? []).filter((r) =>
+          bestRecords(sets).some((b) => b.exerciseId === r.exerciseId && b.recordType === r.recordType && b.value >= r.value)),
+        notes: w.notes,
+        discomfort: w.discomfort ?? false,
+      }),
+    });
+    await this.rebuildRecords([...new Set(full.exercises.map((e) => e.exerciseId))]);
+    return updated;
+  },
+
+  /** Borra un entrenamiento terminado y los récords que dependían de él. */
+  async deleteFinishedWorkout(workoutId: string): Promise<void> {
+    const full = await this.getWorkoutFull(workoutId);
+    if (!full) return;
+    await softDeleteSynced(db.workouts, 'workouts', 'workouts', workoutId);
+    await this.rebuildRecords([...new Set(full.exercises.map((e) => e.exerciseId))]);
+  },
+
+  /** Vuelve a deducir los récords de estos ejercicios a partir del historial que queda. */
+  async rebuildRecords(exerciseIds: string[]): Promise<void> {
+    const finished = new Map((await this.listFinishedWorkouts()).map((w) => [w.id, w]));
+    for (const exerciseId of exerciseIds) {
+      const entries = (await db.workoutExercises.where('exerciseId').equals(exerciseId).toArray())
+        .filter((e) => !e.deletedAt && finished.has(e.workoutId));
+      const sets: SummarySet[] = [];
+      const workoutOfSet = new Map<string, Workout>();
+      for (const entry of entries) {
+        const workout = finished.get(entry.workoutId)!;
+        const own = (await db.workoutSets.where('workoutExerciseId').equals(entry.id).toArray()).filter((s) => !s.deletedAt);
+        own.forEach((s) => workoutOfSet.set(s.id, workout));
+        sets.push(...toSummarySets({ workout, exercises: [{ ...entry, sets: own }] }));
+      }
+      const best = new Map(bestRecords(sets).map((c) => [c.recordType as string, c]));
+      const kept = new Set<string>();
+      for (const r of (await db.personalRecords.where('exerciseId').equals(exerciseId).toArray()).filter((x) => !x.deletedAt)) {
+        const cand = best.get(r.recordType);
+        if (!cand || kept.has(r.recordType)) {
+          await softDeleteSynced(db.personalRecords, 'personalRecords', 'personal-records', r.id);
+          continue;
+        }
+        kept.add(r.recordType);
+        if (Math.abs(cand.value - r.value) < 0.01) continue;
+        const w = workoutOfSet.get(cand.setId)!;
+        await upsertSynced<PersonalRecord>(db.personalRecords, 'personalRecords', 'personal-records', {
+          ...r, value: cand.value, workoutSetId: cand.setId, achievedAt: w.endedAt ?? w.startedAt,
+        });
+      }
+    }
+  },
+
   /**
    * Finaliza entrenamiento usando las reglas canónicas de @shared/logic/summary.ts (rulesVersion: 2).
    * Calcula series efectivas, récords verificados (1RM Epley 1–12 reps) y comparación contra sesión equivalente.
@@ -607,32 +778,18 @@ export const workoutRepo = {
       discomfortNotes?: string | null;
     },
   ): Promise<{ workout: Workout; summary: WorkoutSummary } | null> {
+    await pendingWrites();
     const full = await this.getWorkoutFull(workoutId);
     if (!full) return null;
+    if (full.workout.status === 'finished' && full.workout.summary) {
+      return { workout: full.workout, summary: full.workout.summary };
+    }
 
     const endedAt = nowIso();
     const extraPaused = full.workout.pausedAt
       ? Math.max(0, Math.floor((Date.now() - new Date(full.workout.pausedAt).getTime()) / 1000))
       : 0;
     const totalPaused = full.workout.pausedSeconds + extraPaused;
-
-    const toSummarySets = (wf: WorkoutFull): SummarySet[] =>
-      wf.exercises.flatMap((we) =>
-        we.sets.map((s) => ({
-          id: s.id,
-          exerciseId: we.exerciseId,
-          setType: s.setType,
-          warmupKind: s.warmupKind ?? null,
-          reps: s.reps,
-          weightKg: s.weightKg,
-          effectiveLoadKg: s.effectiveLoadKg,
-          completed: s.completed,
-          verificationStatus: s.verificationStatus,
-          durationSeconds: s.durationSeconds,
-          loadType: s.loadType,
-          restSeconds: s.restSeconds ?? null,
-        })),
-      );
 
     const summarySets = toSummarySets(full);
 
@@ -642,9 +799,10 @@ export const workoutRepo = {
     const newRecords: WorkoutSummary['newRecords'] = [];
 
     for (const cand of candidates) {
-      const prevBest = existingRecords
+      const best = existingRecords
         .filter((r) => r.exerciseId === cand.exerciseId && r.recordType === cand.recordType)
-        .reduce<number | null>((max, r) => (max === null || r.value > max ? r.value : max), null);
+        .sort((a, b) => b.value - a.value)[0];
+      const prevBest = best?.value ?? null;
 
       if (prevBest !== null && cand.value > prevBest + 0.01) {
         newRecords.push({
@@ -661,6 +819,8 @@ export const workoutRepo = {
           'personalRecords',
           'personal-records',
           {
+            // Hay un solo récord por ejercicio y tipo: superarlo actualiza el que ya existe
+            id: best?.id,
             exerciseId: cand.exerciseId,
             recordType: cand.recordType,
             value: cand.value,
@@ -672,25 +832,7 @@ export const workoutRepo = {
       }
     }
 
-    // Series programadas según suma de setsMin de la rutina (regla §8 del contrato)
-    let plannedSets: number | null = null;
-    if (full.workout.routineDayId) {
-      const routineExs = (
-        await db.routineExercises.where('routineDayId').equals(full.workout.routineDayId).toArray()
-      ).filter((re) => !re.deletedAt && re.isActive);
-      const sumMin = routineExs.reduce((acc, re) => acc + (re.setsMin ?? 0), 0);
-      if (sumMin > 0) plannedSets = sumMin;
-    }
-
-    // Sesión equivalente anterior para comparación real
-    const finished = await this.listFinishedWorkouts();
-    const prevEquivalent = finished.find(
-      (w) =>
-        w.id !== workoutId &&
-        ((full.workout.routineDayId && w.routineDayId === full.workout.routineDayId) ||
-          w.title.toLowerCase() === full.workout.title.toLowerCase()),
-    );
-    const prevFull = prevEquivalent ? await this.getWorkoutFull(prevEquivalent.id) : null;
+    const { plannedSets, prevFull } = await this.summaryContext(full);
 
     const warmupSeconds = feelings.warmupSeconds ?? full.workout.warmupSeconds ?? null;
     const cooldownSeconds = feelings.cooldownSeconds ?? full.workout.cooldownSeconds ?? null;
@@ -852,7 +994,7 @@ export const workoutRepo = {
       if (!w) continue;
       if (opts.through && Date.parse(w.startedAt) > Date.parse(opts.through)) continue;
       const sets = (setsByWe.get(we.id) ?? []).filter(s =>
-        !opts.entryMode || (s.weightEntryMode === opts.entryMode && s.loadType === opts.loadType));
+        !opts.entryMode || (s.weightEntryMode === opts.entryMode && sameLoad(s.loadType, opts.loadType)));
       const day = days.find(d => d.id === w.routineDayId);
       history.push({
         workoutId: w.id,

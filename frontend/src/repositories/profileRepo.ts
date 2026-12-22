@@ -25,17 +25,21 @@ export const profileRepo = {
     const existing = await this.getProfile();
     const { currentWeightKg, bodyFatPercent, ...profileFields } = input;
 
+    // null borra el dato; undefined (campo no enviado) conserva el anterior
+    const keep = <V,>(next: V | null | undefined, prev: V | null | undefined): V | null =>
+      next === undefined ? prev ?? null : next;
+
     const saved = await upsertSynced<Profile>(db.profiles, 'profiles', 'profiles', {
       id: existing?.id ?? PROFILE_ID,
-      name: profileFields.name ?? existing?.name ?? null,
-      birthDate: profileFields.birthDate ?? existing?.birthDate ?? null,
-      sex: profileFields.sex ?? existing?.sex ?? null,
-      heightCm: profileFields.heightCm ?? existing?.heightCm ?? null,
-      goal: profileFields.goal ?? existing?.goal ?? null,
-      targetWeightKg: profileFields.targetWeightKg ?? existing?.targetWeightKg ?? null,
-      targetDate: profileFields.targetDate ?? existing?.targetDate ?? null,
-      experience: profileFields.experience ?? existing?.experience ?? null,
-      weeklyFrequency: profileFields.weeklyFrequency ?? existing?.weeklyFrequency ?? null,
+      name: keep(profileFields.name, existing?.name),
+      birthDate: keep(profileFields.birthDate, existing?.birthDate),
+      sex: keep(profileFields.sex, existing?.sex),
+      heightCm: keep(profileFields.heightCm, existing?.heightCm),
+      goal: keep(profileFields.goal, existing?.goal),
+      targetWeightKg: keep(profileFields.targetWeightKg, existing?.targetWeightKg),
+      targetDate: keep(profileFields.targetDate, existing?.targetDate),
+      experience: keep(profileFields.experience, existing?.experience),
+      weeklyFrequency: keep(profileFields.weeklyFrequency, existing?.weeklyFrequency),
       onboardingCompleted:
         profileFields.onboardingCompleted ?? existing?.onboardingCompleted ?? false,
     });

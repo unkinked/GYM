@@ -20,7 +20,7 @@ Es determinista: con la misma rutina, preferencias, `seed`, `variant` y fecha pr
    - los que necesitan equipamiento no disponible (`availableEquipmentIds`),
    - los que ya están en el día,
    - en días ligeros, el cambio de un ejercicio no-barra por uno con barra o Smith.
-3. **Proporción**: cada semana varía `round(totalHuecos × (100 − stablePercent)%)` huecos (70/30 por defecto), elegidos con un barajado determinista entre los elegibles. El resto se mantiene.
+3. **Proporción**: cada semana varía `round(totalHuecos × (100 − stablePercent)%)` huecos (70/30 por defecto), elegidos con un barajado determinista entre los elegibles, y como mucho la mitad de los elegibles. Un hueco no repite cambio hasta que hayan rotado los demás, para que las semanas sean distintas (con 0 % estable no se aplica ninguno de los dos límites). El resto se mantiene.
 4. **Volumen**: el número de series se conserva. Un hueco `combinable` reparte sus series originales entre dos ejercicios (4 → 2+2), nunca las suma.
 5. **Regenerar**: se cambia `variant` o `seed`. La propuesta anterior sin aplicar se descarta y aplicar una nueva descarta la aplicada antes en ese ciclo.
 6. Ciclo de `cycleWeeks` (4 por defecto) con rotación semanal. Ambos valores se configuran en `preferences.rotation`.

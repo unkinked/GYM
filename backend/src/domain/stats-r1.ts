@@ -10,22 +10,31 @@ import { badRequest, notFound } from '../lib/errors.js';
 import { epley1RM, isEffectiveSet, isValidForStats, round2, setVolumeKg, type SummarySet } from '../../../shared/logic/summary.js';
 import type { BodyStats, ComparePeriod, PeriodComparison, PeriodMetrics } from '../../../shared/types.js';
 import { activePhase } from './r1-common.js';
-import { isoWeekStart } from './services.js';
+import { localDate, userTimeZone } from './rotation-apply.js';
+import { dayStart, isoWeekStart } from './services.js';
 
 const DAY = 86400000;
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 const STRENGTH_NOTE = 'Mantener la fuerza no demuestra por sí solo que se conserve la masa muscular.';
 type Rec = Record<string, unknown>;
 
+/** Límites en UTC de un rango de días del usuario: [inicio de from, inicio del día siguiente a to). */
+function bounds(ctx: Ctx, from?: string, to?: string): [string, string] {
+  const tz = userTimeZone(ctx);
+  const isDay = (d?: string): d is string => Boolean(d && /^\d{4}-\d{2}-\d{2}$/.test(d) && d > '1000' && d < '9999');
+  return [isDay(from) ? dayStart(from, tz) : from ?? '0000', isDay(to) ? dayStart(to, tz, 1) : to ?? '9999'];
+}
+
 // ------------------------------------------------------------------ Seguimiento corporal
 const MEASURE_FIELDS = ['weight_kg', 'body_fat_percent', 'waist_cm', 'neck_cm', 'chest_cm', 'shoulders_cm', 'arm_left_cm', 'arm_right_cm', 'forearm_left_cm', 'forearm_right_cm', 'abdomen_cm', 'hips_cm', 'thigh_left_cm', 'thigh_right_cm', 'calf_left_cm', 'calf_right_cm'];
 const camel = (s: string) => s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 
 export function bodyStats(ctx: Ctx, from?: string, to?: string): BodyStats {
-  const rows = all(ctx.db, `SELECT measured_at, ${MEASURE_FIELDS.join(', ')} FROM body_measurements WHERE user_id = ? AND deleted_at IS NULL AND measured_at >= ? AND measured_at <= ? ORDER BY measured_at`, ctx.userId, from ?? '0000', to ? `${to}T23:59:59.999Z` : '9999');
+  const rows = all(ctx.db, `SELECT measured_at, ${MEASURE_FIELDS.join(', ')} FROM body_measurements WHERE user_id = ? AND deleted_at IS NULL AND measured_at >= ? AND measured_at < ? ORDER BY measured_at`, ctx.userId, ...bounds(ctx, from, to));
+  const tz = userTimeZone(ctx);
   // Un valor por día (el último registrado ese día)
   const byDay = new Map<string, number>();
-  for (const r of rows) if (r.weight_kg != null) byDay.set(String(r.measured_at).slice(0, 10), Number(r.weight_kg));
+  for (const r of rows) if (r.weight_kg != null) byDay.set(localDate(String(r.measured_at), tz), Number(r.weight_kg));
   const days = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b));
   const weight = days.map(([date, kg]) => {
     const t = Date.parse(date);
@@ -34,7 +43,7 @@ export function bodyStats(ctx: Ctx, from?: string, to?: string): BodyStats {
     return { date, weightKg: kg, avg7: win.length >= 3 ? round2(win.reduce((a, b) => a + b, 0) / win.length) : null };
   });
   const weeks = new Map<string, number[]>();
-  for (const [d, kg] of days) weeks.set(isoWeekStart(`${d}T12:00:00Z`), [...(weeks.get(isoWeekStart(`${d}T12:00:00Z`)) ?? []), kg]);
+  for (const [d, kg] of days) weeks.set(isoWeekStart(`${d}T12:00:00Z`, 'UTC'), [...(weeks.get(isoWeekStart(`${d}T12:00:00Z`, 'UTC')) ?? []), kg]);
   let prevAvg: number | null = null;
   let prevWeek: string | null = null;
   const weeklyChange = [...weeks.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([weekStart, v]) => {
@@ -46,7 +55,7 @@ export function bodyStats(ctx: Ctx, from?: string, to?: string): BodyStats {
     prevWeek = weekStart;
     return { weekStart, avgKg, changeKg, measurements: v.length };
   });
-  const waist = rows.filter((r) => r.waist_cm != null).map((r) => ({ date: String(r.measured_at).slice(0, 10), waistCm: Number(r.waist_cm) }));
+  const waist = rows.filter((r) => r.waist_cm != null).map((r) => ({ date: localDate(String(r.measured_at), tz), waistCm: Number(r.waist_cm) }));
   const pick = (r: Rec | undefined) => (r ? Object.fromEntries(MEASURE_FIELDS.map((f) => [camel(f), r[f] == null ? null : Number(r[f])])) : null);
   const notes: string[] = [];
   if (rows.length < 2) notes.push('Hay menos de dos mediciones: no se pueden calcular tendencias.');
@@ -64,8 +73,8 @@ function setsBetween(ctx: Ctx, from: string, to: string): WSet[] {
             we.exercise_id, we.machine_id, w.id AS workout_id, w.started_at, e.primary_muscle_id
        FROM workout_sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id JOIN workouts w ON w.id = we.workout_id JOIN exercises e ON e.id = we.exercise_id
       WHERE w.user_id = ? AND w.status = 'finished' AND w.deleted_at IS NULL AND we.deleted_at IS NULL AND s.deleted_at IS NULL
-        AND w.started_at >= ? AND w.started_at <= ?`,
-    ctx.userId, from, `${to}T23:59:59.999Z`,
+        AND w.started_at >= ? AND w.started_at < ?`,
+    ctx.userId, ...bounds(ctx, from, to),
   ).map((r) => ({
     id: String(r.id), exerciseId: String(r.exercise_id), setType: r.set_type as never, warmupKind: (r.warmup_kind as never) ?? null,
     reps: r.reps == null ? null : Number(r.reps), weightKg: r.weight_kg == null ? null : Number(r.weight_kg),
@@ -77,21 +86,22 @@ function setsBetween(ctx: Ctx, from: string, to: string): WSet[] {
 }
 
 function metrics(ctx: Ctx, from: string, to: string): PeriodMetrics {
+  const range = bounds(ctx, from, to);
   const sets = setsBetween(ctx, from, to);
   const eff = sets.filter(isEffectiveSet);
   const avg = (sql: string, col: string) => {
-    const r = get(ctx.db, sql, ctx.userId, from, to.length === 10 ? `${to}T23:59:59.999Z` : to);
+    const r = get(ctx.db, sql, ctx.userId, ...range);
     return r?.[col] == null ? null : round2(Number(r[col]));
   };
-  const sessions = Number(get(ctx.db, "SELECT COUNT(*) AS n FROM workouts WHERE user_id = ? AND status = 'finished' AND deleted_at IS NULL AND started_at >= ? AND started_at <= ?", ctx.userId, from, `${to}T23:59:59.999Z`)?.n ?? 0);
+  const sessions = Number(get(ctx.db, "SELECT COUNT(*) AS n FROM workouts WHERE user_id = ? AND status = 'finished' AND deleted_at IS NULL AND started_at >= ? AND started_at < ?", ctx.userId, ...range)?.n ?? 0);
   return {
     from, to, sessions, effectiveSets: eff.length, totalReps: eff.reduce((a, s) => a + (s.reps ?? 0), 0),
     validVolumeKg: round2(sets.reduce((a, s) => a + setVolumeKg(s), 0)),
-    avgEnergy: avg("SELECT AVG(energy) AS v FROM workouts WHERE user_id = ? AND status = 'finished' AND deleted_at IS NULL AND started_at >= ? AND started_at <= ?", 'v'),
-    avgFatigue: avg("SELECT AVG(fatigue) AS v FROM workouts WHERE user_id = ? AND status = 'finished' AND deleted_at IS NULL AND started_at >= ? AND started_at <= ?", 'v'),
+    avgEnergy: avg("SELECT AVG(energy) AS v FROM workouts WHERE user_id = ? AND status = 'finished' AND deleted_at IS NULL AND started_at >= ? AND started_at < ?", 'v'),
+    avgFatigue: avg("SELECT AVG(fatigue) AS v FROM workouts WHERE user_id = ? AND status = 'finished' AND deleted_at IS NULL AND started_at >= ? AND started_at < ?", 'v'),
     avgSleepHours: (() => { const r = get(ctx.db, 'SELECT AVG(sleep_hours) AS v FROM recovery_logs WHERE user_id = ? AND deleted_at IS NULL AND date >= ? AND date <= ?', ctx.userId, from, to); return r?.v == null ? null : round2(Number(r.v)); })(),
-    bodyweightAvgKg: avg('SELECT AVG(weight_kg) AS v FROM body_measurements WHERE user_id = ? AND deleted_at IS NULL AND measured_at >= ? AND measured_at <= ?', 'v'),
-    measurements: Number(get(ctx.db, 'SELECT COUNT(*) AS n FROM body_measurements WHERE user_id = ? AND deleted_at IS NULL AND measured_at >= ? AND measured_at <= ?', ctx.userId, from, `${to}T23:59:59.999Z`)?.n ?? 0),
+    bodyweightAvgKg: avg('SELECT AVG(weight_kg) AS v FROM body_measurements WHERE user_id = ? AND deleted_at IS NULL AND measured_at >= ? AND measured_at < ?', 'v'),
+    measurements: Number(get(ctx.db, 'SELECT COUNT(*) AS n FROM body_measurements WHERE user_id = ? AND deleted_at IS NULL AND measured_at >= ? AND measured_at < ?', ctx.userId, ...range)?.n ?? 0),
   };
 }
 
@@ -108,14 +118,15 @@ function bestE1rm(sets: WSet[]): Map<string, { exerciseId: string; machineId: st
 }
 
 export function compare(ctx: Ctx, period: ComparePeriod, q: { from?: string; to?: string; workoutId?: string } = {}): PeriodComparison {
-  const now = Date.now();
-  const today = iso(now);
+  const tz = userTimeZone(ctx);
+  const today = localDate(Date.now(), tz);
+  const now = Date.parse(today); // el día del usuario; los rangos se restan en días completos
   let cur: [string, string];
   let prev: [string, string] | null;
   const notes: string[] = [STRENGTH_NOTE];
   switch (period) {
     case 'previous_week': {
-      const ws = isoWeekStart(new Date(now).toISOString());
+      const ws = isoWeekStart(`${today}T12:00:00Z`, 'UTC');
       cur = [ws, today];
       prev = [iso(Date.parse(ws) - 7 * DAY), iso(Date.parse(ws) - DAY)];
       break;
@@ -146,9 +157,10 @@ export function compare(ctx: Ctx, period: ComparePeriod, q: { from?: string; to?
       const p = w.routine_day_id
         ? get(ctx.db, "SELECT started_at FROM workouts WHERE user_id = ? AND routine_day_id = ? AND id <> ? AND status = 'finished' AND deleted_at IS NULL AND started_at < ? ORDER BY started_at DESC LIMIT 1", ctx.userId, w.routine_day_id, w.id, w.started_at)
         : get(ctx.db, "SELECT started_at FROM workouts WHERE user_id = ? AND title = ? AND id <> ? AND status = 'finished' AND deleted_at IS NULL AND started_at < ? ORDER BY started_at DESC LIMIT 1", ctx.userId, w.title, w.id, w.started_at);
-      const d = String(w.started_at).slice(0, 10);
+      const d = localDate(String(w.started_at), tz);
+      const pd = p ? localDate(String(p.started_at), tz) : null;
       cur = [d, d];
-      prev = p ? [String(p.started_at).slice(0, 10), String(p.started_at).slice(0, 10)] : null;
+      prev = pd ? [pd, pd] : null;
       if (!p) notes.push('No hay una sesión equivalente anterior.');
       break;
     }
@@ -170,12 +182,13 @@ export function compare(ctx: Ctx, period: ComparePeriod, q: { from?: string; to?
 
 // ------------------------------------------------------------------ Series por grupo muscular, frecuencia, recuperación
 export function muscleSets(ctx: Ctx, weeks = 12) {
-  const from = iso(Date.parse(isoWeekStart(new Date().toISOString())) - (weeks - 1) * 7 * DAY);
-  const sets = setsBetween(ctx, from, iso(Date.now())).filter(isEffectiveSet);
+  const tz = userTimeZone(ctx);
+  const from = iso(Date.parse(isoWeekStart(new Date().toISOString(), tz)) - (weeks - 1) * 7 * DAY);
+  const sets = setsBetween(ctx, from, localDate(Date.now(), tz)).filter(isEffectiveSet);
   const names = new Map(all(ctx.db, 'SELECT id, slug, name FROM muscles WHERE deleted_at IS NULL').map((m) => [String(m.id), { slug: String(m.slug), name: String(m.name) }]));
   const acc = new Map<string, number>();
   for (const s of sets) {
-    const k = `${isoWeekStart(s.startedAt)}|${s.primaryMuscleId ?? 'sin_musculo'}`;
+    const k = `${isoWeekStart(s.startedAt, tz)}|${s.primaryMuscleId ?? 'sin_musculo'}`;
     acc.set(k, (acc.get(k) ?? 0) + 1);
   }
   return [...acc.entries()].map(([k, n]) => {
@@ -186,11 +199,12 @@ export function muscleSets(ctx: Ctx, weeks = 12) {
 }
 
 export function frequency(ctx: Ctx, weeks = 12) {
-  const from = iso(Date.parse(isoWeekStart(new Date().toISOString())) - (weeks - 1) * 7 * DAY);
-  const ws = all(ctx.db, "SELECT started_at, summary FROM workouts WHERE user_id = ? AND status = 'finished' AND deleted_at IS NULL AND started_at >= ? ORDER BY started_at", ctx.userId, from);
+  const tz = userTimeZone(ctx);
+  const from = iso(Date.parse(isoWeekStart(new Date().toISOString(), tz)) - (weeks - 1) * 7 * DAY);
+  const ws = all(ctx.db, "SELECT started_at, summary FROM workouts WHERE user_id = ? AND status = 'finished' AND deleted_at IS NULL AND started_at >= ? ORDER BY started_at", ctx.userId, bounds(ctx, from)[0]);
   const acc = new Map<string, { sessions: number; compliance: number[] }>();
   for (const w of ws) {
-    const k = isoWeekStart(String(w.started_at));
+    const k = isoWeekStart(String(w.started_at), tz);
     const e = acc.get(k) ?? { sessions: 0, compliance: [] };
     e.sessions++;
     const sum = w.summary ? (JSON.parse(String(w.summary)) as { routineCompliance?: number | null }) : null;
@@ -219,7 +233,7 @@ export function relativeStrength(ctx: Ctx, exerciseId: string) {
     const e = epley1RM(s.effectiveLoadKg, s.reps ?? 0);
     if (e == null) continue;
     const prev = byWorkout.get(s.workoutId);
-    if (!prev || prev.e1rm < e) byWorkout.set(s.workoutId, { date: s.startedAt.slice(0, 10), machineId: s.machineId, e1rm: e });
+    if (!prev || prev.e1rm < e) byWorkout.set(s.workoutId, { date: localDate(s.startedAt, userTimeZone(ctx)), machineId: s.machineId, e1rm: e });
   }
   const points = [...byWorkout.values()].sort((a, b) => a.date.localeCompare(b.date)).map((p) => {
     const t = Date.parse(p.date);

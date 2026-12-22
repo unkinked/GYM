@@ -1,7 +1,7 @@
 import type { DayIntensity, Routine, RoutineDay, RoutineExercise } from '@/types/api';
 import { db } from '@/persistence/db';
 import { installPersonalRoutineTemplate } from '@/persistence/seedData';
-import { generateUUID } from '@/utils/uuid';
+import { generateUUID, nowIso } from '@/utils/uuid';
 import { softDeleteSynced, upsertSynced } from './baseRepo';
 
 export interface RoutineFull {
@@ -9,12 +9,29 @@ export interface RoutineFull {
   days: Array<RoutineDay & { exercises: RoutineExercise[] }>;
 }
 
+/** Momento en que se eligió la rutina como "en uso" (en settings, que se sincroniza). */
+const inUseSince = (r: Routine): string => String(r.settings?.inUseSince ?? '');
+
 export const routineRepo = {
+  /** La primera es la rutina en uso: la última elegida o, si nunca se eligió, la más antigua. */
   async listRoutines(): Promise<Routine[]> {
     const all = await db.routines.toArray();
     return all
       .filter((r) => !r.deletedAt && !r.archivedAt)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      .sort(
+        (a, b) =>
+          inUseSince(b).localeCompare(inUseSince(a)) || a.createdAt.localeCompare(b.createdAt),
+      );
+  },
+
+  /** Home, Entrenar, mapa muscular y rotación usan la rutina elegida aquí. */
+  async setRoutineInUse(id: string): Promise<Routine | null> {
+    const existing = await db.routines.get(id);
+    if (!existing || existing.deletedAt) return null;
+    return upsertSynced<Routine>(db.routines, 'routines', 'routines', {
+      ...existing,
+      settings: { ...existing.settings, inUseSince: nowIso() },
+    });
   },
 
   async getRoutineFull(routineId: string): Promise<RoutineFull | null> {
@@ -92,13 +109,15 @@ export const routineRepo = {
     const orig = await this.getRoutineFull(routineId);
     if (!orig) return null;
 
+    // La copia no hereda la marca de rutina en uso
+    const { inUseSince: _inUse, ...settings } = orig.routine.settings ?? {};
     const copy = await upsertSynced<Routine>(db.routines, 'routines', 'routines', {
       name: newName ?? `${orig.routine.name} (Copia)`,
       description: orig.routine.description,
       isTemplate: false,
       source: 'user',
       templateKey: null,
-      settings: { ...orig.routine.settings },
+      settings,
       archivedAt: null,
     });
 

@@ -58,6 +58,8 @@ export interface RestTimerState {
   totalSeconds: number;
   exerciseName: string;
   nextHint?: string;
+  /** Serie que lo inició: desmarcarla lo cancela. */
+  setId?: string;
   soundEnabled: boolean;
   vibrationEnabled: boolean;
 }

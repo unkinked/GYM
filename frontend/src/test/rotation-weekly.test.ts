@@ -184,6 +184,8 @@ describe('Rotación semanal real — reglas locales, sesión y conflictos', () =
     expect(pair[1].supersetGroup).toBe('B');
     expect(pair[1].position).toBe(pair[0].position + 1);
 
+    // Sólo puede haber un entrenamiento abierto: se cierra antes de empezar otro
+    await workoutRepo.discardWorkout(combSession.workout.id);
     // Con applyRotation: false o fecha fuera de ciclo (semana 5), vuelve a la rutina original sin combinar
     const outOfCycle = await workoutRepo.startWorkout({
       title: monday.name,

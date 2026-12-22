@@ -50,6 +50,8 @@ import { syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/state/useAppStore';
 import { formatShortDateEs, toIsoDate } from '@/utils/dates';
 import { hapticLight, hapticSuccess } from '@/utils/haptics';
+import { heightFeedback, parseDecimal, parseHeightCm, rangeError } from '@/utils/numbers';
+import { nextCutPhase } from '@/utils/trainingPhase';
 
 const OFFLINE_TOTAL_STEPS = 9;
 const PC_TOTAL_STEPS = 6;
@@ -168,7 +170,13 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
   // Objetivo y etapa
   const [goal, setGoal] = useState<NonNullable<Profile['goal']>>('hipertrofia');
   const [currentPhaseType, setCurrentPhaseType] = useState<PhaseType>('volumen');
-  const [planJan2027Cut, setPlanJan2027Cut] = useState(true);
+  const [planNextCut, setPlanNextCut] = useState(true);
+  const [nextCut] = useState(() => nextCutPhase());
+
+  const height = parseHeightCm(heightCm);
+  const weightError = rangeError(weightKg, 20, 400);
+  const bodyError = !height.ok || Boolean(weightError);
+  const girthErrors = [waistCm, chestCm, armCm, thighCm].map((v) => rangeError(v, 5, 300));
 
   // Experiencia y frecuencia (ruta offline)
   const [experience, setExperience] = useState<NonNullable<Profile['experience']>>('intermedio');
@@ -474,18 +482,23 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
     setSaving(true);
     try {
       const existing = await profileRepo.getProfile();
-      const parsedHeight = heightCm.trim() ? Number(heightCm) : null;
-      const parsedWeight = weightKg.trim() ? Number(weightKg) : null;
+      const existingPhases = await profileRepo.listPhases();
+      // El PC puede traer ya una definición en curso o programada: no se duplica
+      const scheduleCut =
+        planNextCut &&
+        !existingPhases.some((p) => p.type === 'definicion' && (!p.endDate || p.endDate >= toIsoDate()));
+      const parsedHeight = height.ok ? height.cm : null;
+      const parsedWeight = parseDecimal(weightKg);
 
       await profileRepo.saveProfile({
         name: name.trim() || existing?.name || null,
         birthDate: birthDate.trim() || existing?.birthDate || null,
         sex: sex ?? existing?.sex ?? null,
-        heightCm: parsedHeight && parsedHeight > 0 ? parsedHeight : existing?.heightCm ?? null,
+        heightCm: parsedHeight ?? existing?.heightCm ?? null,
         goal,
         experience: existing?.experience ?? experience,
         weeklyFrequency: existing?.weeklyFrequency ?? weeklyFrequency,
-        targetDate: planJan2027Cut ? '2027-01-01' : existing?.targetDate ?? null,
+        targetDate: scheduleCut ? nextCut.startDate : existing?.targetDate ?? null,
         onboardingCompleted: true,
       });
 
@@ -497,7 +510,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
         });
       }
 
-      const existingPhases = await profileRepo.listPhases();
       if (existingPhases.length === 0) {
         await profileRepo.savePhase({
           type: currentPhaseType,
@@ -508,16 +520,16 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
                 ? 'Etapa actual: Definición'
                 : `Etapa actual: ${currentPhaseType}`,
           startDate: toIsoDate(),
-          endDate: planJan2027Cut ? '2026-12-31' : null,
+          endDate: planNextCut ? nextCut.previousEndDate : null,
           targetWeightKg: null,
           notes: 'Configurada durante el primer inicio.',
         });
       }
-      if (planJan2027Cut && !existingPhases.some((p) => p.type === 'definicion' && p.startDate === '2027-01-01')) {
+      if (scheduleCut) {
         await profileRepo.savePhase({
           type: 'definicion',
-          name: 'Definición Enero 2027',
-          startDate: '2027-01-01',
+          name: nextCut.name,
+          startDate: nextCut.startDate,
           endDate: null,
           targetWeightKg: null,
           notes: 'Próxima etapa programada de definición.',
@@ -549,25 +561,25 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
   const handleFinishOffline = async () => {
     setSaving(true);
     try {
-      const parsedHeight = heightCm.trim() ? Number(heightCm) : null;
-      const parsedWeight = weightKg.trim() ? Number(weightKg) : null;
+      const parsedHeight = height.ok ? height.cm : null;
+      const parsedWeight = parseDecimal(weightKg);
 
       await profileRepo.saveProfile({
         name: name.trim() || null,
         birthDate: birthDate.trim() || null,
         sex,
-        heightCm: parsedHeight && parsedHeight > 0 ? parsedHeight : null,
+        heightCm: parsedHeight,
         goal,
         experience,
         weeklyFrequency,
-        targetDate: planJan2027Cut ? '2027-01-01' : null,
+        targetDate: planNextCut ? nextCut.startDate : null,
         onboardingCompleted: true,
       });
 
-      const parsedWaist = waistCm.trim() ? Number(waistCm) : null;
-      const parsedChest = chestCm.trim() ? Number(chestCm) : null;
-      const parsedArm = armCm.trim() ? Number(armCm) : null;
-      const parsedThigh = thighCm.trim() ? Number(thighCm) : null;
+      const parsedWaist = waistCm.trim() ? parseDecimal(waistCm) : null;
+      const parsedChest = chestCm.trim() ? parseDecimal(chestCm) : null;
+      const parsedArm = armCm.trim() ? parseDecimal(armCm) : null;
+      const parsedThigh = thighCm.trim() ? parseDecimal(thighCm) : null;
 
       if (parsedWeight || parsedWaist || parsedChest || parsedArm || parsedThigh) {
         await profileRepo.addMeasurement({
@@ -592,16 +604,16 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
               ? 'Etapa actual: Definición'
               : `Etapa actual: ${currentPhaseType}`,
         startDate: toIsoDate(),
-        endDate: planJan2027Cut ? '2026-12-31' : null,
+        endDate: planNextCut ? nextCut.previousEndDate : null,
         targetWeightKg: null,
         notes: 'Creada durante configuración inicial.',
       });
 
-      if (planJan2027Cut) {
+      if (planNextCut) {
         await profileRepo.savePhase({
           type: 'definicion',
-          name: 'Definición Enero 2027',
-          startDate: '2027-01-01',
+          name: nextCut.name,
+          startDate: nextCut.startDate,
           endDate: null,
           targetWeightKg: null,
           notes: 'Próxima etapa programada de definición.',
@@ -1003,8 +1015,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
             <div className="grid grid-cols-2 gap-3">
               <Input
                 label="Altura"
-                type="number"
                 inputMode="decimal"
+                {...heightFeedback(heightCm)}
                 placeholder="178"
                 suffix="cm"
                 value={heightCm}
@@ -1012,9 +1024,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
               />
               <Input
                 label="Peso hoy (opcional)"
-                type="number"
                 inputMode="decimal"
-                step="0.1"
+                error={weightError}
                 placeholder="Sin registrar"
                 suffix="kg"
                 value={weightKg}
@@ -1037,16 +1048,16 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
             </div>
 
             <Card
-              accent={planJan2027Cut}
+              accent={planNextCut}
               interactive
-              onClick={() => setPlanJan2027Cut((v) => !v)}
+              onClick={() => setPlanNextCut((v) => !v)}
               className="flex items-start justify-between gap-3"
             >
               <div className="flex items-start gap-3">
                 <Calendar className="h-5 w-5 text-[var(--tg-accent)] shrink-0 mt-0.5" />
                 <div>
                   <div className="text-[13.5px] font-bold text-[var(--tg-text)]">
-                    Etapa de Definición — Enero 2027
+                    Etapa de Definición — {nextCut.monthLabel}
                   </div>
                   <p className="text-[12px] text-[var(--tg-text-secondary)] mt-0.5">
                     Mantener seguimiento preparado para tu próxima definición.
@@ -1055,12 +1066,12 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
               </div>
               <div
                 className={`h-6 w-6 rounded-full border flex items-center justify-center shrink-0 ${
-                  planJan2027Cut
+                  planNextCut
                     ? 'bg-[var(--tg-accent)] border-[var(--tg-accent)] text-[var(--tg-accent-ink)]'
                     : 'border-[var(--tg-border)]'
                 }`}
               >
-                {planJan2027Cut && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                {planNextCut && <Check className="h-3.5 w-3.5 stroke-[3]" />}
               </div>
             </Card>
           </div>
@@ -1326,19 +1337,18 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
             </div>
             <Input
               label="Altura"
-              type="number"
               inputMode="decimal"
               placeholder="178"
               suffix="cm"
               value={heightCm}
               onChange={(e) => setHeightCm(e.target.value)}
               hint="Puedes ajustarla en cualquier momento desde tu perfil."
+              {...heightFeedback(heightCm)}
             />
             <Input
               label="Peso corporal actual (opcional)"
-              type="number"
               inputMode="decimal"
-              step="0.1"
+              error={weightError}
               placeholder="Ej. 79.2 — déjalo vacío si prefieres registrarlo luego"
               suffix="kg"
               value={weightKg}
@@ -1357,10 +1367,10 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Input label="Cintura" type="number" inputMode="decimal" placeholder="—" suffix="cm" value={waistCm} onChange={(e) => setWaistCm(e.target.value)} />
-              <Input label="Pecho" type="number" inputMode="decimal" placeholder="—" suffix="cm" value={chestCm} onChange={(e) => setChestCm(e.target.value)} />
-              <Input label="Brazo" type="number" inputMode="decimal" placeholder="—" suffix="cm" value={armCm} onChange={(e) => setArmCm(e.target.value)} />
-              <Input label="Muslo" type="number" inputMode="decimal" placeholder="—" suffix="cm" value={thighCm} onChange={(e) => setThighCm(e.target.value)} />
+              <Input label="Cintura" error={girthErrors[0]} inputMode="decimal" placeholder="—" suffix="cm" value={waistCm} onChange={(e) => setWaistCm(e.target.value)} />
+              <Input label="Pecho" error={girthErrors[1]} inputMode="decimal" placeholder="—" suffix="cm" value={chestCm} onChange={(e) => setChestCm(e.target.value)} />
+              <Input label="Brazo" error={girthErrors[2]} inputMode="decimal" placeholder="—" suffix="cm" value={armCm} onChange={(e) => setArmCm(e.target.value)} />
+              <Input label="Muslo" error={girthErrors[3]} inputMode="decimal" placeholder="—" suffix="cm" value={thighCm} onChange={(e) => setThighCm(e.target.value)} />
             </div>
             <p className="text-[12px] text-[var(--tg-text-muted)]">
               Podrás añadir cuello, hombros, antebrazo, abdomen, cadera y pantorrillas en «Mi cuerpo».
@@ -1410,16 +1420,16 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
             </div>
 
             <Card
-              accent={planJan2027Cut}
+              accent={planNextCut}
               interactive
-              onClick={() => setPlanJan2027Cut((v) => !v)}
+              onClick={() => setPlanNextCut((v) => !v)}
               className="flex items-start justify-between gap-3"
             >
               <div className="flex items-start gap-3">
                 <Calendar className="h-5 w-5 text-[var(--tg-accent)] shrink-0 mt-0.5" />
                 <div>
                   <div className="text-[14px] font-bold text-[var(--tg-text)]">
-                    Programar etapa de Definición (Enero 2027)
+                    Programar etapa de Definición ({nextCut.monthLabel})
                   </div>
                   <p className="text-[12px] text-[var(--tg-text-secondary)] mt-0.5">
                     Activa cuenta regresiva y seguimiento comparativo para tu próxima definición.
@@ -1428,12 +1438,12 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
               </div>
               <div
                 className={`h-6 w-6 rounded-full border flex items-center justify-center shrink-0 ${
-                  planJan2027Cut
+                  planNextCut
                     ? 'bg-[var(--tg-accent)] border-[var(--tg-accent)] text-[var(--tg-accent-ink)]'
                     : 'border-[var(--tg-border)]'
                 }`}
               >
-                {planJan2027Cut && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                {planNextCut && <Check className="h-3.5 w-3.5 stroke-[3]" />}
               </div>
             </Card>
           </div>
@@ -1757,6 +1767,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
           <Button
             size="lg"
             fullWidth
+            disabled={bodyError}
             onClick={() => {
               void hapticLight();
               void loadRecoveredRoutinePreview();
@@ -1799,6 +1810,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
           <Button
             size="lg"
             fullWidth
+            disabled={(offlineStep === 3 && bodyError) || (offlineStep === 4 && girthErrors.some(Boolean))}
             onClick={() => {
               void hapticLight();
               setOfflineStep((s) => Math.min(OFFLINE_TOTAL_STEPS, s + 1));

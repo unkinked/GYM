@@ -122,6 +122,8 @@ export function rankCandidates(cands: string[], input: Pick<RotationInput, 'rati
 
 export function generateRotation(input: RotationInput): RotationPlanData {
   const cycleUses = new Map<string, number>();
+  /** Semanas en las que ya ha cambiado cada hueco durante el ciclo. */
+  const slotTurns = new Map<string, number>();
   const variablePct = Math.min(100, Math.max(0, 100 - input.stablePercent)) / 100;
   const activeDays = input.days.filter((d) => d.intensity !== 'rest');
   const allSlots = activeDays.flatMap((d) => d.slots.filter((s) => s.isActive && s.exerciseId));
@@ -151,8 +153,15 @@ export function generateRotation(input: RotationInput): RotationPlanData {
       return compatibleCandidates(s.exerciseId!, input, { declaredAlternatives: s.alternatives, lightDay: day.intensity === 'light' }).length > 0;
     });
     if (w === 1) rotatableTotal = eligible.length;
-    const target = Math.min(eligible.length, Math.round(allSlots.length * variablePct));
-    const chosen = new Set(shuffle(eligible, rnd).slice(0, target).map((s) => s.routineExerciseId));
+    // Con parte estable, un hueco no repite cambio hasta que hayan rotado los demás: si no, todas las semanas salían iguales
+    let selectable = eligible;
+    let target = Math.min(eligible.length, Math.round(allSlots.length * variablePct));
+    if (variablePct < 1) {
+      target = Math.min(target, Math.ceil(eligible.length / 2));
+      selectable = eligible.filter((s) => (slotTurns.get(s.routineExerciseId) ?? 0) < Math.ceil(w / 2));
+    }
+    const chosen = new Set(shuffle(selectable, rnd).slice(0, target).map((s) => s.routineExerciseId));
+    chosen.forEach((id) => slotTurns.set(id, (slotTurns.get(id) ?? 0) + 1));
 
     const days = input.days.map((d) => {
       const usedInDay = new Set(d.slots.map((s) => s.exerciseId).filter(Boolean) as string[]);

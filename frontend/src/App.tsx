@@ -9,6 +9,7 @@ import { AppRouter } from '@/navigation/AppRouter';
 import { OnboardingScreen } from '@/screens/OnboardingScreen';
 import { useAppStore } from '@/state/useAppStore';
 import { useWorkoutStore } from '@/state/useWorkoutStore';
+import { closeTopOverlay } from '@/utils/overlays';
 
 export const App: React.FC = () => {
   const {
@@ -61,6 +62,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     const listenerPromise = CapApp.addListener('backButton', () => {
+      if (closeTopOverlay()) return;
       const popped = popSubView();
       if (popped) return;
       if (activeTab !== 'home') {

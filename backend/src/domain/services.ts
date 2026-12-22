@@ -7,7 +7,8 @@ import { type Ctx, create, findById, registerComputeHook, softDelete, update } f
 import { badRequest, invalidState, notFound } from '../lib/errors.js';
 import { nowIso, stableUuid, uuid } from '../lib/util.js';
 import { computeLoad } from './weights.js';
-import { rotationForDay } from './rotation-apply.js';
+import { localToUtcIso } from './hevy/parser.js';
+import { localDate, rotationForDay, userTimeZone } from './rotation-apply.js';
 import { bestRecords, isValidForStats, isWorkingSet, setVolumeKg, summarize, type SetLike } from './volume.js';
 import { epley1RM } from './weights.js';
 import { PERSONAL_DAYS, PERSONAL_ROUTINE, PERSONAL_TEMPLATE_KEY } from './routine-template.js';
@@ -16,16 +17,35 @@ import type { LoadType, Laterality, WeightEntryMode, WeightUnit } from '../../..
 
 type Rec = Record<string, unknown>;
 
+/** Instante UTC en que empieza un día local (YYYY-MM-DD), desplazado `plusDays` días. */
+export function dayStart(date: string, timeZone: string, plusDays = 0): string {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(date)) throw badRequest('Fecha inválida (YYYY-MM-DD)');
+  const [y, m, d] = date.slice(0, 10).split('-').map(Number) as [number, number, number];
+  try {
+    return localToUtcIso(y, m, d + plusDays, 0, 0, timeZone);
+  } catch { // zona desconocida: igual que localDate, se usa UTC
+    return localToUtcIso(y, m, d + plusDays, 0, 0, 'UTC');
+  }
+}
+
+/** Peso corporal en la fecha de la sesión: última medición hasta ese día o, si no había ninguna, la primera posterior. */
+function bodyweightAt(ctx: Ctx, at: string): number | null {
+  const tz = userTimeZone(ctx);
+  const sql = (cond: string) => `SELECT weight_kg FROM body_measurements WHERE user_id = ? AND deleted_at IS NULL AND weight_kg IS NOT NULL ${cond} LIMIT 1`;
+  const m = get(ctx.db, sql('AND julianday(measured_at) < julianday(?) ORDER BY julianday(measured_at) DESC'), ctx.userId, dayStart(localDate(at, tz), tz, 1))
+    ?? get(ctx.db, sql('ORDER BY julianday(measured_at)'), ctx.userId);
+  return m ? Number(m.weight_kg) : null;
+}
+
 // ------------------------------------------------------------------ Cálculo de series
 registerComputeHook('workout_sets', (s, ctx) => {
-  const we = get(ctx.db, 'SELECT exercise_id FROM workout_exercises WHERE id = ?', s.workoutExerciseId);
+  const we = get(ctx.db, 'SELECT we.exercise_id, w.started_at FROM workout_exercises we JOIN workouts w ON w.id = we.workout_id WHERE we.id = ?', s.workoutExerciseId);
   const ex = we ? get(ctx.db, 'SELECT load_type, laterality, weight_entry_mode FROM exercises WHERE id = ?', we.exercise_id) : undefined;
   const loadType = (s.loadType as LoadType | null) ?? (ex?.load_type as LoadType) ?? 'external';
   const entryMode = (s.weightEntryMode as WeightEntryMode | null) ?? (ex?.weight_entry_mode as WeightEntryMode) ?? 'total';
   let bodyweightKg = (s.bodyweightKg as number | null) ?? null;
   if (bodyweightKg == null && ['bodyweight', 'bodyweight_plus', 'assisted'].includes(loadType)) {
-    const m = get(ctx.db, 'SELECT weight_kg FROM body_measurements WHERE user_id = ? AND deleted_at IS NULL AND weight_kg IS NOT NULL ORDER BY measured_at DESC LIMIT 1', ctx.userId);
-    bodyweightKg = m ? Number(m.weight_kg) : null;
+    bodyweightKg = bodyweightAt(ctx, String(we?.started_at ?? nowIso()));
   }
   const r = computeLoad({
     loadType,
@@ -149,7 +169,9 @@ export function startWorkout(ctx: Ctx, body: { id?: string; routineDayId?: strin
     const slotOf = new Map((rot?.slots ?? []).map((s) => [s.routineExerciseId, s]));
     let pos = 0;
     for (const re of items) {
-      const slot = slotOf.get(String(re.id));
+      const planned = slotOf.get(String(re.id));
+      // Si el hueco se editó después de generar el plan (otro ejercicio o reactivado), manda la rutina
+      const slot = planned && planned.originalExerciseId === re.exerciseId && planned.reasonCode !== 'inactive' ? planned : undefined;
       if (slot?.kind === 'excluded') continue;
       const exerciseId = slot?.exerciseId ?? re.exerciseId;
       create(ctx, 'workout-exercises', { workoutId: w.id, exerciseId, routineExerciseId: re.id, position: pos++, supersetGroup: re.supersetGroup ?? null });
@@ -353,9 +375,11 @@ export function exerciseStats(ctx: Ctx, exerciseId: string) {
 }
 
 export function overview(ctx: Ctx, from?: string, to?: string) {
-  const f = from ?? '0000-01-01';
-  const t = to ? `${to}T23:59:59.999Z` : '9999-12-31';
-  const ws = all(ctx.db, "SELECT id, started_at, ended_at, paused_seconds, routine_day_id, summary FROM workouts WHERE user_id = ? AND deleted_at IS NULL AND status = 'finished' AND started_at >= ? AND started_at <= ? ORDER BY started_at", ctx.userId, f, t);
+  // Días locales del usuario, no UTC: el domingo a las 21:00 en Bogotá sigue siendo domingo
+  const tz = userTimeZone(ctx);
+  const f = from ? dayStart(from, tz) : '0000-01-01';
+  const t = to ? dayStart(to, tz, 1) : '9999-12-31';
+  const ws = all(ctx.db, "SELECT id, started_at, ended_at, paused_seconds, routine_day_id, summary FROM workouts WHERE user_id = ? AND deleted_at IS NULL AND status = 'finished' AND julianday(started_at) >= julianday(?) AND julianday(started_at) < julianday(?) ORDER BY started_at", ctx.userId, f, t);
   let volume = 0;
   let reps = 0;
   let sets = 0;
@@ -386,6 +410,7 @@ export function overview(ctx: Ctx, from?: string, to?: string) {
 }
 
 export function weeklyVolume(ctx: Ctx, weeks = 12) {
+  const tz = userTimeZone(ctx);
   const since = new Date(Date.now() - weeks * 7 * 86400000).toISOString();
   const rows = all(
     ctx.db,
@@ -399,7 +424,7 @@ export function weeklyVolume(ctx: Ctx, weeks = 12) {
   for (const r of rows) {
     const s = rowToSet(r);
     if (!isValidForStats(s)) continue;
-    const week = isoWeekStart(String(r.started_at));
+    const week = isoWeekStart(String(r.started_at), tz);
     const k = `${week}|${String(r.muscle ?? 'otro')}`;
     const e = out.get(k) ?? { week, muscle: String(r.muscle ?? 'otro'), sets: 0, volumeKg: 0 };
     e.sets++;
@@ -409,8 +434,9 @@ export function weeklyVolume(ctx: Ctx, weeks = 12) {
   return [...out.values()].sort((a, b) => a.week.localeCompare(b.week) || a.muscle.localeCompare(b.muscle));
 }
 
-export function isoWeekStart(iso: string): string {
-  const d = new Date(iso);
+/** Lunes (YYYY-MM-DD) de la semana local de un instante. */
+export function isoWeekStart(iso: string, timeZone = 'America/Bogota'): string {
+  const d = new Date(`${localDate(iso, timeZone)}T00:00:00Z`);
   const day = (d.getUTCDay() + 6) % 7;
   d.setUTCDate(d.getUTCDate() - day);
   return d.toISOString().slice(0, 10);
@@ -434,10 +460,11 @@ export function movingAverage7(points: Array<{ date: string; weightKg: number }>
 }
 
 export function phaseComparison(ctx: Ctx) {
+  const tz = userTimeZone(ctx);
   const phases = all(ctx.db, 'SELECT id FROM training_phases WHERE user_id = ? AND deleted_at IS NULL ORDER BY start_date', ctx.userId).map((r) => findById(ctx, 'training-phases', String(r.id))!);
   return phases.map((p) => {
     const ov = overview(ctx, String(p.startDate), (p.endDate as string | null) ?? undefined);
-    const bw = all(ctx.db, 'SELECT weight_kg FROM body_measurements WHERE user_id = ? AND deleted_at IS NULL AND weight_kg IS NOT NULL AND measured_at >= ? AND measured_at <= ? ORDER BY measured_at', ctx.userId, p.startDate, p.endDate ? `${String(p.endDate)}T23:59:59Z` : '9999');
+    const bw = all(ctx.db, 'SELECT weight_kg FROM body_measurements WHERE user_id = ? AND deleted_at IS NULL AND weight_kg IS NOT NULL AND julianday(measured_at) >= julianday(?) AND julianday(measured_at) < julianday(?) ORDER BY measured_at', ctx.userId, dayStart(String(p.startDate), tz), p.endDate ? dayStart(String(p.endDate), tz, 1) : '9999-12-31');
     return { phase: p, ...ov, bodyweightStartKg: bw[0] ? Number(bw[0].weight_kg) : null, bodyweightEndKg: bw.length ? Number(bw[bw.length - 1]!.weight_kg) : null };
   });
 }

@@ -47,6 +47,9 @@ import { catalogRepo } from '@/repositories/catalogRepo';
 import { profileRepo } from '@/repositories/profileRepo';
 import { workoutRepo } from '@/repositories/workoutRepo';
 import { useAppStore } from '@/state/useAppStore';
+import { useConfirm } from '@/components/useConfirm';
+import { latestPerField, readNumberFields, weeklyVolume } from '@/utils/bodyProgress';
+import { nextCutPhase } from '@/utils/trainingPhase';
 import { formatDurationSeconds, formatShortDateEs, toIsoDate } from '@/utils/dates';
 import { formatWeight, formatWeightWithUnit } from '@/utils/weights';
 
@@ -93,10 +96,10 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
   const [mNotes, setMNotes] = useState('');
 
   const [recoveryOpen, setRecoveryOpen] = useState(false);
-  const [rSleep, setRSleep] = useState('7.5');
-  const [rEnergy, setREnergy] = useState('7');
-  const [rStress, setRStress] = useState('4');
-  const [rFatigue, setRFatigue] = useState('5');
+  const [rSleep, setRSleep] = useState('');
+  const [rEnergy, setREnergy] = useState('');
+  const [rStress, setRStress] = useState('');
+  const [rFatigue, setRFatigue] = useState('');
   const [rNotes, setRNotes] = useState('');
 
   const [phaseOpen, setPhaseOpen] = useState(false);
@@ -105,6 +108,7 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
   const [pStart, setPStart] = useState(toIsoDate());
   const [pEnd, setPEnd] = useState('');
 
+  const { ask, dialog } = useConfirm();
   const [comparePhotoIds, setComparePhotoIds] = useState<[string, string] | null>(null);
 
   const load = async () => {
@@ -232,22 +236,10 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
     });
   }, [filteredMeasurements]);
 
-  const weeklyChartData = useMemo(() => {
-    const map = new Map<string, { week: string; volume: number; reps: number }>();
-    for (const w of [...filteredWorkouts].reverse()) {
-      const d = new Date(w.startedAt);
-      const label = `${d.getDate()}/${d.getMonth() + 1}`;
-      const key = `${d.getFullYear()}-W${Math.ceil(d.getDate() / 7)}-${d.getMonth()}`;
-      const existing = map.get(key) ?? { week: label, volume: 0, reps: 0 };
-      existing.volume += Math.round(w.summary?.validVolumeKg ?? 0);
-      existing.reps += w.summary?.totalReps ?? 0;
-      map.set(key, existing);
-    }
-    return Array.from(map.values()).slice(-10);
-  }, [filteredWorkouts]);
+  const weeklyChartData = useMemo(() => weeklyVolume(filteredWorkouts), [filteredWorkouts]);
 
-  const latestMeas = measurements[0] ?? null;
-  const latestWeightKg = measurements.find((m) => m.weightKg !== null)?.weightKg ?? null;
+  const latestMeas = useMemo(() => latestPerField(measurements), [measurements]);
+  const latestWeightKg = latestMeas?.weightKg ?? null;
 
   const exerciseChartData = useMemo(() => {
     return exHistory
@@ -265,24 +257,36 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
   }, [exHistory, rangeBounds, latestWeightKg]);
 
   const handleSaveMeasurement = async () => {
-    const num = (v: string) => (v.trim() ? Number(v) : null);
+    const cm = { min: 5, max: 300 };
+    const form = readNumberFields([
+      { key: 'weightKg', label: 'Peso corporal', raw: mWeight, min: 20, max: 400 },
+      { key: 'bodyFatPercent', label: '% Grasa', raw: mBodyFat, min: 1, max: 70 },
+      { key: 'waistCm', label: 'Cintura', raw: mWaist, ...cm },
+      { key: 'abdomenCm', label: 'Abdomen', raw: mAbdomen, ...cm },
+      { key: 'neckCm', label: 'Cuello', raw: mNeck, ...cm },
+      { key: 'shouldersCm', label: 'Hombros', raw: mShoulders, ...cm },
+      { key: 'chestCm', label: 'Pecho', raw: mChest, ...cm },
+      { key: 'arm', label: 'Brazo', raw: mArm, ...cm },
+      { key: 'forearm', label: 'Antebrazo', raw: mForearm, ...cm },
+      { key: 'hipsCm', label: 'Cadera', raw: mHips, ...cm },
+      { key: 'thigh', label: 'Muslo', raw: mThigh, ...cm },
+      { key: 'calf', label: 'Pantorrilla', raw: mCalf, ...cm },
+    ]);
+    if (!form.ok) {
+      showToast(form.error, 'warning');
+      return;
+    }
+    const { arm, forearm, thigh, calf, ...single } = form.values;
     await profileRepo.addMeasurement({
-      weightKg: num(mWeight),
-      waistCm: num(mWaist),
-      neckCm: num(mNeck),
-      shouldersCm: num(mShoulders),
-      chestCm: num(mChest),
-      armLeftCm: num(mArm),
-      armRightCm: num(mArm),
-      forearmLeftCm: num(mForearm),
-      forearmRightCm: num(mForearm),
-      abdomenCm: num(mAbdomen),
-      hipsCm: num(mHips),
-      thighLeftCm: num(mThigh),
-      thighRightCm: num(mThigh),
-      calfLeftCm: num(mCalf),
-      calfRightCm: num(mCalf),
-      bodyFatPercent: num(mBodyFat),
+      ...single,
+      armLeftCm: arm,
+      armRightCm: arm,
+      forearmLeftCm: forearm,
+      forearmRightCm: forearm,
+      thighLeftCm: thigh,
+      thighRightCm: thigh,
+      calfLeftCm: calf,
+      calfRightCm: calf,
       notes: mNotes.trim() || null,
       source: 'user',
     });
@@ -305,18 +309,35 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
   };
 
   const handleSaveRecovery = async () => {
+    const score = { min: 1, max: 10, integer: true };
+    const form = readNumberFields([
+      { key: 'sleepHours', label: 'Horas de sueño', raw: rSleep, min: 0, max: 24 },
+      { key: 'energy', label: 'Energía', raw: rEnergy, ...score },
+      { key: 'stress', label: 'Estrés', raw: rStress, ...score },
+      { key: 'fatigue', label: 'Fatiga', raw: rFatigue, ...score },
+    ]);
+    // Una nota sola también es un registro válido
+    if (!form.ok && !([rSleep, rEnergy, rStress, rFatigue].every((v) => !v.trim()) && rNotes.trim())) {
+      showToast(form.error, 'warning');
+      return;
+    }
+    const values = form.ok ? form.values : {};
     await profileRepo.saveRecoveryLog({
       date: toIsoDate(),
-      sleepHours: rSleep ? Number(rSleep) : null,
+      sleepHours: values.sleepHours ?? null,
       sleepQuality: null,
-      energy: rEnergy ? Number(rEnergy) : null,
-      stress: rStress ? Number(rStress) : null,
-      fatigue: rFatigue ? Number(rFatigue) : null,
+      energy: values.energy ?? null,
+      stress: values.stress ?? null,
+      fatigue: values.fatigue ?? null,
       discomfort: null,
       discomfortAreas: [],
       notes: rNotes.trim() || null,
     });
     setRecoveryOpen(false);
+    setRSleep('');
+    setREnergy('');
+    setRStress('');
+    setRFatigue('');
     setRNotes('');
     bumpDataVersion();
     showToast('Registro de recuperación guardado.', 'success');
@@ -696,29 +717,7 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
               selectedZone={selectedZone}
               onSelectZone={(z) => setSelectedZone(z)}
               onQuickSaveZone={async (zone, valueCm) => {
-                await profileRepo.addMeasurement({
-                  measuredAt: new Date().toISOString(),
-                  weightKg: latestMeas?.weightKg ?? null,
-                  bodyFatPercent: latestMeas?.bodyFatPercent ?? null,
-                  waistCm: zone === 'waistCm' ? valueCm : latestMeas?.waistCm ?? null,
-                  neckCm: zone === 'neckCm' ? valueCm : latestMeas?.neckCm ?? null,
-                  chestCm: zone === 'chestCm' ? valueCm : latestMeas?.chestCm ?? null,
-                  shouldersCm: zone === 'shouldersCm' ? valueCm : latestMeas?.shouldersCm ?? null,
-                  armLeftCm: zone === 'armLeftCm' ? valueCm : latestMeas?.armLeftCm ?? null,
-                  armRightCm: zone === 'armRightCm' ? valueCm : latestMeas?.armRightCm ?? null,
-                  forearmLeftCm:
-                    zone === 'forearmLeftCm' ? valueCm : latestMeas?.forearmLeftCm ?? null,
-                  forearmRightCm:
-                    zone === 'forearmRightCm' ? valueCm : latestMeas?.forearmRightCm ?? null,
-                  abdomenCm: zone === 'abdomenCm' ? valueCm : latestMeas?.abdomenCm ?? null,
-                  hipsCm: zone === 'hipsCm' ? valueCm : latestMeas?.hipsCm ?? null,
-                  thighLeftCm: zone === 'thighLeftCm' ? valueCm : latestMeas?.thighLeftCm ?? null,
-                  thighRightCm: zone === 'thighRightCm' ? valueCm : latestMeas?.thighRightCm ?? null,
-                  calfLeftCm: zone === 'calfLeftCm' ? valueCm : latestMeas?.calfLeftCm ?? null,
-                  calfRightCm: zone === 'calfRightCm' ? valueCm : latestMeas?.calfRightCm ?? null,
-                  source: 'user',
-                  notes: null,
-                });
+                await profileRepo.addMeasurement({ [zone]: valueCm, source: 'user' });
                 bumpDataVersion();
                 showToast('Medida corporal guardada localmente.', 'success');
               }}
@@ -811,14 +810,22 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
                     </div>
                     <button
                       type="button"
-                      onClick={async () => {
-                        await profileRepo.deleteProgressPhoto(ph.id);
-                        bumpDataVersion();
-                      }}
-                      className="absolute top-1 right-1 h-6 w-6 rounded-full bg-black/70 text-[#FF5C65] flex items-center justify-center cursor-pointer"
+                      onClick={() =>
+                        ask({
+                          title: '¿Eliminar esta foto?',
+                          description: `Foto del ${formatShortDateEs(ph.takenAt)}. Sólo está en este teléfono y no se puede recuperar.`,
+                          onConfirm: async () => {
+                            await profileRepo.deleteProgressPhoto(ph.id);
+                            bumpDataVersion();
+                          },
+                        })
+                      }
+                      className="absolute top-0 right-0 h-11 w-11 flex items-center justify-center cursor-pointer"
                       aria-label="Eliminar foto"
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <span className="h-7 w-7 rounded-full bg-black/70 text-[#FF5C65] flex items-center justify-center">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </span>
                     </button>
                   </div>
                 ))}
@@ -841,7 +848,7 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
                     {r.discomfort && <div className="text-[#FFAD42]">{r.discomfort}</div>}
                   </div>
                   <div className="text-right text-[var(--tg-text-secondary)] tabular-nums">
-                    {r.sleepHours ? `${r.sleepHours}h · ` : ''}
+                    {r.sleepHours !== null ? `${r.sleepHours}h · ` : ''}
                     {r.energy ? `E:${r.energy} ` : ''}
                     {r.fatigue ? `F:${r.fatigue}` : ''}
                   </div>
@@ -861,7 +868,7 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
               <Sparkles className="h-4 w-4 text-[var(--tg-accent)]" />
             </div>
             <h2 className="font-display text-[22px] font-bold uppercase text-[var(--tg-text)]">
-              {cutPhase ? cutPhase.name : 'Definición Enero 2027'}
+              {cutPhase ? cutPhase.name : 'Definición sin programar'}
             </h2>
             <p className="text-[12.5px] text-[var(--tg-text-secondary)] leading-relaxed">
               Panel de seguimiento real de peso promedio, medidas corporales, retención de fuerza y recuperación. Sin metas médicas ni de pérdida de peso inventadas.
@@ -974,18 +981,18 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
       >
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Peso corporal" type="number" inputMode="decimal" step="0.1" suffix="kg" value={mWeight} onChange={(e) => setMWeight(e.target.value)} />
-            <Input label="% Grasa (opc.)" type="number" inputMode="decimal" step="0.1" suffix="%" value={mBodyFat} onChange={(e) => setMBodyFat(e.target.value)} />
-            <Input label="Cintura" type="number" inputMode="decimal" suffix="cm" value={mWaist} onChange={(e) => setMWaist(e.target.value)} />
-            <Input label="Abdomen" type="number" inputMode="decimal" suffix="cm" value={mAbdomen} onChange={(e) => setMAbdomen(e.target.value)} />
-            <Input label="Cuello" type="number" inputMode="decimal" suffix="cm" value={mNeck} onChange={(e) => setMNeck(e.target.value)} />
-            <Input label="Hombros" type="number" inputMode="decimal" suffix="cm" value={mShoulders} onChange={(e) => setMShoulders(e.target.value)} />
-            <Input label="Pecho" type="number" inputMode="decimal" suffix="cm" value={mChest} onChange={(e) => setMChest(e.target.value)} />
-            <Input label="Brazo" type="number" inputMode="decimal" suffix="cm" value={mArm} onChange={(e) => setMArm(e.target.value)} />
-            <Input label="Antebrazo" type="number" inputMode="decimal" suffix="cm" value={mForearm} onChange={(e) => setMForearm(e.target.value)} />
-            <Input label="Cadera" type="number" inputMode="decimal" suffix="cm" value={mHips} onChange={(e) => setMHips(e.target.value)} />
-            <Input label="Muslo" type="number" inputMode="decimal" suffix="cm" value={mThigh} onChange={(e) => setMThigh(e.target.value)} />
-            <Input label="Pantorrilla" type="number" inputMode="decimal" suffix="cm" value={mCalf} onChange={(e) => setMCalf(e.target.value)} />
+            <Input label="Peso corporal" inputMode="decimal" suffix="kg" value={mWeight} onChange={(e) => setMWeight(e.target.value)} />
+            <Input label="% Grasa (opc.)" inputMode="decimal" suffix="%" value={mBodyFat} onChange={(e) => setMBodyFat(e.target.value)} />
+            <Input label="Cintura" inputMode="decimal" suffix="cm" value={mWaist} onChange={(e) => setMWaist(e.target.value)} />
+            <Input label="Abdomen" inputMode="decimal" suffix="cm" value={mAbdomen} onChange={(e) => setMAbdomen(e.target.value)} />
+            <Input label="Cuello" inputMode="decimal" suffix="cm" value={mNeck} onChange={(e) => setMNeck(e.target.value)} />
+            <Input label="Hombros" inputMode="decimal" suffix="cm" value={mShoulders} onChange={(e) => setMShoulders(e.target.value)} />
+            <Input label="Pecho" inputMode="decimal" suffix="cm" value={mChest} onChange={(e) => setMChest(e.target.value)} />
+            <Input label="Brazo" inputMode="decimal" suffix="cm" value={mArm} onChange={(e) => setMArm(e.target.value)} />
+            <Input label="Antebrazo" inputMode="decimal" suffix="cm" value={mForearm} onChange={(e) => setMForearm(e.target.value)} />
+            <Input label="Cadera" inputMode="decimal" suffix="cm" value={mHips} onChange={(e) => setMHips(e.target.value)} />
+            <Input label="Muslo" inputMode="decimal" suffix="cm" value={mThigh} onChange={(e) => setMThigh(e.target.value)} />
+            <Input label="Pantorrilla" inputMode="decimal" suffix="cm" value={mCalf} onChange={(e) => setMCalf(e.target.value)} />
           </div>
           <Input label="Notas (opcional)" placeholder="En ayunas, post-entreno..." value={mNotes} onChange={(e) => setMNotes(e.target.value)} />
         </div>
@@ -1003,7 +1010,7 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
       >
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Horas de sueño" type="number" inputMode="decimal" step="0.5" suffix="h" value={rSleep} onChange={(e) => setRSleep(e.target.value)} />
+            <Input label="Horas de sueño" inputMode="decimal" suffix="h" value={rSleep} onChange={(e) => setRSleep(e.target.value)} />
             <Input label="Energía (1-10)" type="number" inputMode="numeric" value={rEnergy} onChange={(e) => setREnergy(e.target.value)} />
             <Input label="Estrés (1-10)" type="number" inputMode="numeric" value={rStress} onChange={(e) => setRStress(e.target.value)} />
             <Input label="Fatiga (1-10)" type="number" inputMode="numeric" value={rFatigue} onChange={(e) => setRFatigue(e.target.value)} />
@@ -1023,7 +1030,7 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
         }
       >
         <div className="space-y-3">
-          <Input label="Nombre de la etapa" placeholder="Ej. Definición Enero 2027" value={pName} onChange={(e) => setPName(e.target.value)} />
+          <Input label="Nombre de la etapa" placeholder={`Ej. ${nextCutPhase().name}`} value={pName} onChange={(e) => setPName(e.target.value)} />
           <label className="flex flex-col gap-1.5 text-[13px] font-semibold text-[var(--tg-text)]">
             Tipo de etapa
             <select
@@ -1077,6 +1084,7 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
           </div>
         )}
       </BottomSheet>
+      {dialog}
     </div>
   );
 };

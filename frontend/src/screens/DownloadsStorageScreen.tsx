@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { Badge } from '@/design-system/Badge';
+import { useConfirm } from '@/components/useConfirm';
 import { BottomSheet } from '@/design-system/BottomSheet';
 import { Button } from '@/design-system/Button';
 import { Card } from '@/design-system/Card';
@@ -40,6 +41,7 @@ type DownloadPresetKey = 'routine' | 'today' | 'week' | 'warmups' | 'cooldowns' 
 
 export const DownloadsStorageScreen: React.FC = () => {
   const { popSubView, pushSubView, showToast } = useAppStore();
+  const { ask, dialog } = useConfirm();
 
   const [prefs, setPrefs] = useState<MediaPreferences>(DEFAULT_MEDIA_PREFERENCES);
   const [downloaded, setDownloaded] = useState<DownloadedMediaItem[]>([]);
@@ -557,12 +559,19 @@ export const DownloadsStorageScreen: React.FC = () => {
           {downloaded.length > 0 && (
             <button
               type="button"
-              onClick={async () => {
-                await mediaService.clearAllDownloads();
-                await loadAll(false);
-                showToast('Caché multimedia vaciada. La anatomía base sigue disponible.', 'info');
-              }}
-              className="text-[11.5px] font-bold text-[#FF5C65] cursor-pointer"
+              onClick={() =>
+                ask({
+                  title: '¿Borrar todos los videos descargados?',
+                  description: `Se borrarán ${downloaded.length} videos de este teléfono. Podrás volver a descargarlos desde tu PC.`,
+                  confirmLabel: 'Borrar todo',
+                  onConfirm: async () => {
+                    await mediaService.clearAllDownloads();
+                    await loadAll(false);
+                    showToast('Caché multimedia vaciada. La anatomía base sigue disponible.', 'info');
+                  },
+                })
+              }
+              className="min-h-11 px-2 -mr-2 text-[11.5px] font-bold text-[#FF5C65] cursor-pointer"
             >
               Limpiar caché
             </button>
@@ -590,12 +599,18 @@ export const DownloadsStorageScreen: React.FC = () => {
                 <button
                   type="button"
                   aria-label={`Eliminar ${d.title}`}
-                  onClick={async () => {
-                    await mediaService.deleteDownloadedItem(d.id);
-                    await loadAll(false);
-                    showToast(`Eliminado: ${d.title}`, 'info');
-                  }}
-                  className="h-8 w-8 rounded-[9px] bg-[var(--tg-surface)] text-[#FF5C65] flex items-center justify-center cursor-pointer shrink-0"
+                  onClick={() =>
+                    ask({
+                      title: `¿Eliminar "${d.title}"?`,
+                      description: 'Se borrará de este teléfono. Podrás volver a descargarlo desde tu PC.',
+                      onConfirm: async () => {
+                        await mediaService.deleteDownloadedItem(d.id);
+                        await loadAll(false);
+                        showToast(`Eliminado: ${d.title}`, 'info');
+                      },
+                    })
+                  }
+                  className="h-11 w-11 rounded-[9px] bg-[var(--tg-surface)] text-[#FF5C65] flex items-center justify-center cursor-pointer shrink-0"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -661,6 +676,7 @@ export const DownloadsStorageScreen: React.FC = () => {
           </div>
         )}
       </BottomSheet>
+      {dialog}
     </div>
   );
 };

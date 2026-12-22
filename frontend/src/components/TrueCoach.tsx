@@ -10,6 +10,21 @@ const problem = { title: 'Molestia registrada', why: 'No hay propuesta de peso. 
 const box = 'rounded-2xl border border-[#c4ff43]/20 bg-gradient-to-br from-[#25301d] to-[#111518] p-4 space-y-3 text-sm';
 const heading = 'flex items-center gap-2 text-xs font-bold tracking-wide text-[var(--tg-accent)]';
 
+/** Por qué respondió el entrenador local y qué puede hacer el usuario. */
+const GROQ_PROBLEMS: Record<string, string> = {
+  disabled: 'Groq no está activado en el PC. Ejecuta TrueGym-Groq.cmd en ese PC.',
+  no_key: 'El PC no tiene clave de Groq. Ejecuta TrueGym-Groq.cmd en ese PC.',
+  no_consent: 'Falta tu permiso para usar Groq. Consulta de nuevo la disponibilidad.',
+  invalid_key: 'Groq rechazó la clave guardada. Crea una nueva y ejecuta TrueGym-Groq.cmd en el PC.',
+  model_unavailable: 'Groq ya no ofrece el modelo configurado. Actualiza el servidor del PC.',
+  quota: 'Groq alcanzó su límite de uso gratuito. Prueba en unos minutos.',
+  rate_limited: 'Llegaste al límite de consultas de la app. Prueba más tarde.',
+  timeout: 'Groq tardó demasiado. Vuelve a intentarlo.',
+  network: 'El PC no pudo conectarse con Groq. Revisa su conexión a internet.',
+  invalid_response: 'Groq respondió algo que la app no pudo validar. Vuelve a intentarlo.',
+  provider_error: 'Groq tuvo un error. Vuelve a intentarlo más tarde.',
+};
+
 export function CoachAI({ advice }: { advice: Advice }) {
   const [status,setStatus] = useState<CoachStatus>();
   const [busy,setBusy] = useState(false);
@@ -22,16 +37,17 @@ export function CoachAI({ advice }: { advice: Advice }) {
     try {
       if (task === 'explain' && status?.available && status.consent) {
         const result = await apiClient.explainCoach(request);
-        setMessage(result.source === 'ai' ? 'Groq · ' + result.explanation : 'Respuesta local · ' + result.explanation);
+        const reason = result.fallbackReason ? (GROQ_PROBLEMS[result.fallbackReason] ?? GROQ_PROBLEMS.provider_error) + ' ' : '';
+        setMessage(result.source === 'ai' ? 'Groq · ' + result.explanation : reason + 'Respuesta local · ' + result.explanation);
       } else {
         const next = await apiClient.coachStatus(task === 'check' ? undefined : task === 'allow');
         setStatus(next);
         if (task === 'revoke' && !next.consent) setMessage('Permiso retirado.');
-        else if (!next.configured || !next.enabled) setMessage('Groq no está habilitado en el PC. Las explicaciones locales siguen disponibles.');
+        else if (!next.configured || !next.enabled) setMessage((next.configured ? GROQ_PROBLEMS.disabled : GROQ_PROBLEMS.no_key) + ' Las explicaciones locales siguen disponibles.');
       }
     } catch {
       setMessage(task === 'revoke' ? 'No se pudo confirmar la retirada del permiso. Vuelve a intentarlo con el PC conectado.'
-        : 'No se pudo consultar el PC. Sigo en modo local.');
+        : 'No se pudo consultar el PC: comprueba que esté encendido y conectado. Sigo en modo local.');
     } finally { setBusy(false); }
   };
   const css = 'text-[var(--tg-accent)] py-2 font-semibold disabled:opacity-50';

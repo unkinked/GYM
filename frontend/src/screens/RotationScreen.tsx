@@ -19,8 +19,10 @@ import { db } from '@/persistence/db';
 import { catalogRepo } from '@/repositories/catalogRepo';
 import { profileRepo } from '@/repositories/profileRepo';
 import { rotationRepo } from '@/repositories/rotationRepo';
+import { loadRotation, pauseRotation, rotationState } from '@/repositories/rotationPlanState';
 import { routineRepo, type RoutineFull } from '@/repositories/routineRepo';
 import { useAppStore } from '@/state/useAppStore';
+import { toIsoDate } from '@/utils/dates';
 
 export const RotationScreen: React.FC = () => {
   const { popSubView, showToast, bumpDataVersion } = useAppStore();
@@ -32,7 +34,9 @@ export const RotationScreen: React.FC = () => {
   const [selectedEquipIds, setSelectedEquipIds] = useState<string[]>([]);
   const [exMap, setExMap] = useState<Map<string, Exercise>>(new Map());
 
-  const [enabled, setEnabled] = useState(true);
+  /** Plan confirmado (vigente, en pausa o vencido); `plan` puede ser una propuesta nueva. */
+  const [confirmed, setConfirmed] = useState<RotationPlan | null>(null);
+  const [today, setToday] = useState(toIsoDate());
   const [weeks, setWeeks] = useState(4);
   const [stablePercent, setStablePercent] = useState(70);
   const [keepMain, setKeepMain] = useState(true);
@@ -47,6 +51,16 @@ export const RotationScreen: React.FC = () => {
   const loadRotationConflicts = async () => {
     const conflicts = await db.syncConflicts.toArray();
     setRotationConflict(conflicts.find((c) => c.entity === 'rotation-plans') ?? null);
+  };
+
+  const showRotation = async (routineId: string) => {
+    const current = await loadRotation(routineId);
+    setConfirmed(current.plan);
+    setToday(current.today);
+    setPlan(current.plan);
+    // Regenerar sigue desde la última variante: volver a la 1 repetiría la misma propuesta
+    setVariant(current.plan?.variant ?? 0);
+    setPreviewWeek(current.currentWeek ?? 1);
   };
 
   useEffect(() => {
@@ -68,14 +82,7 @@ export const RotationScreen: React.FC = () => {
         setSelectedRoutineId(rList[0].id);
         const full = await routineRepo.getRoutineFull(rList[0].id);
         setRoutineFull(full);
-        const current = await rotationRepo.fetchCurrentPlan(rList[0].id);
-        if (current.plan) {
-          setPlan(current.plan);
-          if (current.currentWeek) setPreviewWeek(current.currentWeek);
-        } else {
-          const applied = await rotationRepo.getAppliedPlan(rList[0].id);
-          if (applied) setPlan(applied);
-        }
+        await showRotation(rList[0].id);
       }
       await loadRotationConflicts();
     };
@@ -85,9 +92,7 @@ export const RotationScreen: React.FC = () => {
   const handleRoutineChange = async (id: string) => {
     setSelectedRoutineId(id);
     setRoutineFull(await routineRepo.getRoutineFull(id));
-    const current = await rotationRepo.fetchCurrentPlan(id);
-    setPlan(current.plan ?? (await rotationRepo.getAppliedPlan(id)));
-    if (current.currentWeek) setPreviewWeek(current.currentWeek);
+    await showRotation(id);
   };
 
   const handleGenerate = async (nextVariant: number) => {
@@ -107,10 +112,17 @@ export const RotationScreen: React.FC = () => {
         keepMainExercises: keepMain,
         allowCombined,
       });
+      const unchanged =
+        plan && generated && JSON.stringify(plan.plan.weeks) === JSON.stringify(generated.plan.weeks);
       setVariant(nextVariant);
       setPlan(generated);
       setPreviewWeek(1);
-      showToast('Propuesta mensual de rotación generada.', 'success');
+      showToast(
+        unchanged
+          ? 'La propuesta es igual a la anterior: con estas reglas no hay más combinaciones. Añade alternativas a tus ejercicios para variar.'
+          : 'Propuesta mensual de rotación generada.',
+        unchanged ? 'warning' : 'success',
+      );
     } finally {
       setGenerating(false);
     }
@@ -120,8 +132,23 @@ export const RotationScreen: React.FC = () => {
     if (!plan) return;
     const applied = await rotationRepo.applyPlan(plan.id);
     setPlan(applied);
+    setConfirmed(applied);
     bumpDataVersion();
     showToast('Ciclo de rotación confirmado y activado.', 'success');
+  };
+
+  const handleTogglePause = async () => {
+    if (!confirmed) return;
+    const wasPaused = state === 'paused';
+    const next = wasPaused ? await rotationRepo.applyPlan(confirmed.id) : await pauseRotation(confirmed);
+    if (!next) return;
+    setConfirmed(next);
+    if (plan?.id === confirmed.id) setPlan(next);
+    bumpDataVersion();
+    showToast(
+      wasPaused ? 'Rotación reanudada.' : 'Rotación en pausa: tus sesiones usan la rutina original.',
+      'success',
+    );
   };
 
   const handleToggleWeekLock = async (weekNum: number) => {
@@ -158,12 +185,15 @@ export const RotationScreen: React.FC = () => {
         await db.rotationPlans.put(serverPlan);
         await db.rotationPlans.update(rotationConflict.entityId, { status: 'discarded' });
         setPlan(serverPlan);
+        setConfirmed(serverPlan);
       }
     } else {
       const clientPlan = rotationConflict.clientData as unknown as RotationPlan;
       if (clientPlan?.id) {
         await rotationRepo.applyPlan(clientPlan.id);
-        setPlan(await db.rotationPlans.get(clientPlan.id) ?? clientPlan);
+        const kept = (await db.rotationPlans.get(clientPlan.id)) ?? clientPlan;
+        setPlan(kept);
+        setConfirmed(kept);
       }
     }
     await db.syncConflicts.delete(rotationConflict.id);
@@ -176,6 +206,8 @@ export const RotationScreen: React.FC = () => {
   };
 
   const dayNameMap = new Map(routineFull?.days.map((d) => [d.id, d.name]) ?? []);
+  const state = confirmed ? rotationState(confirmed, today) : null;
+  const shownState = plan ? rotationState(plan, today) : null;
   const currentWeekData = plan?.plan.weeks.find((w) => w.week === previewWeek);
 
   return (
@@ -200,17 +232,25 @@ export const RotationScreen: React.FC = () => {
         <div className="flex items-center justify-between">
           <div>
             <div className="text-[14px] font-bold text-[#F5F7FA]">Rotaciones automáticas</div>
-            <div className="text-[12px] text-[#98A2B3]">Mantiene progresión con variedad controlada</div>
+            <div className="text-[12px] text-[#98A2B3]">
+              {state === 'active'
+                ? 'En marcha: tus sesiones siguen este ciclo.'
+                : state === 'paused'
+                  ? 'En pausa: tus sesiones usan la rutina original.'
+                  : state === 'expired'
+                    ? 'El ciclo terminó: tus sesiones usan la rutina original. Genera uno nuevo.'
+                    : 'Genera una propuesta y confírmala para activarla.'}
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setEnabled((v) => !v)}
-            className={`px-3.5 py-1.5 rounded-full text-[12px] font-bold cursor-pointer ${
-              enabled ? 'bg-[#C2FF47] text-[#0B0D0F]' : 'bg-[#1D2126] text-[#98A2B3]'
-            }`}
-          >
-            {enabled ? 'Activa' : 'Pausada'}
-          </button>
+          {(state === 'active' || state === 'paused') && (
+            <Button
+              variant={state === 'active' ? 'secondary' : 'primary'}
+              className="shrink-0"
+              onClick={() => void handleTogglePause()}
+            >
+              {state === 'active' ? 'Pausar' : 'Reanudar'}
+            </Button>
+          )}
         </div>
 
         {routines.length > 0 && (
@@ -331,11 +371,17 @@ export const RotationScreen: React.FC = () => {
           <Button
             fullWidth
             loading={generating}
-            disabled={!enabled || !selectedRoutineId}
+            disabled={!selectedRoutineId}
             onClick={() => void handleGenerate(variant + 1)}
           >
             <Shuffle className="h-4 w-4" />
-            <span>{plan ? 'Regenerar propuesta' : 'Previsualizar mes'}</span>
+            <span>
+              {shownState === 'expired'
+                ? 'Generar ciclo nuevo'
+                : plan
+                  ? 'Regenerar propuesta'
+                  : 'Previsualizar mes'}
+            </span>
           </Button>
         </div>
       </Card>
@@ -370,11 +416,17 @@ export const RotationScreen: React.FC = () => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="text-[16px] font-bold text-[#F5F7FA]">Previsualización del ciclo</h2>
-              <Badge tone={plan.status === 'applied' ? 'success' : 'warning'}>
-                {plan.status === 'applied' ? 'Aplicado' : 'Propuesta'}
+              <Badge tone={shownState === 'active' ? 'success' : 'warning'}>
+                {shownState === 'active'
+                  ? 'Aplicado'
+                  : shownState === 'paused'
+                    ? 'En pausa'
+                    : shownState === 'expired'
+                      ? 'Vencido'
+                      : 'Propuesta'}
               </Badge>
             </div>
-            {plan.status !== 'applied' && (
+            {shownState === 'proposed' && (
               <Button size="sm" onClick={() => void handleApply()}>
                 <Check className="h-4 w-4" />
                 <span>Confirmar</span>

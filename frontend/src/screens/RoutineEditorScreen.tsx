@@ -17,6 +17,7 @@ import type {
   RoutineExercise,
 } from '@/types/api';
 import { Badge } from '@/design-system/Badge';
+import { useConfirm } from '@/components/useConfirm';
 import { BottomSheet } from '@/design-system/BottomSheet';
 import { Button } from '@/design-system/Button';
 import { Card } from '@/design-system/Card';
@@ -27,6 +28,7 @@ import { routineRepo, type RoutineFull } from '@/repositories/routineRepo';
 import { useAppStore } from '@/state/useAppStore';
 import { normalizeText, WEEKDAYS_ES } from '@/utils/dates';
 import { hapticLight } from '@/utils/haptics';
+import { routineTargetsError } from '@/utils/routineTargets';
 
 interface RoutineEditorScreenProps {
   routineId: string;
@@ -51,6 +53,8 @@ export const RoutineEditorScreen: React.FC<RoutineEditorScreenProps> = ({
   // Modal editar ejercicio de rutina
   const [editingRe, setEditingRe] = useState<RoutineExercise | null>(null);
   const [altSearch, setAltSearch] = useState('');
+  const targetsError = editingRe ? routineTargetsError(editingRe) : null;
+  const { ask, dialog } = useConfirm();
 
   // Modal nuevo/editar día
   const [dayModalOpen, setDayModalOpen] = useState(false);
@@ -131,7 +135,7 @@ export const RoutineEditorScreen: React.FC<RoutineEditorScreenProps> = ({
   };
 
   const handleSaveRe = async () => {
-    if (!editingRe) return;
+    if (!editingRe || targetsError) return;
     await routineRepo.updateRoutineExercise(editingRe.id, {
       setsMin: editingRe.setsMin,
       setsMax: editingRe.setsMax,
@@ -331,12 +335,20 @@ export const RoutineEditorScreen: React.FC<RoutineEditorScreenProps> = ({
                       <Button
                         variant="ghost"
                         size="icon"
+                        className="h-11 w-11"
                         aria-label="Quitar ejercicio"
-                        onClick={async () => {
-                          await routineRepo.removeRoutineExercise(re.id);
-                          bumpDataVersion();
-                          await load();
-                        }}
+                        onClick={() =>
+                          ask({
+                            title: `¿Quitar "${ex?.name ?? 'este ejercicio'}"?`,
+                            description: `Se quitará de ${currentDay.name}. Tu historial del ejercicio no cambia.`,
+                            confirmLabel: 'Quitar',
+                            onConfirm: async () => {
+                              await routineRepo.removeRoutineExercise(re.id);
+                              bumpDataVersion();
+                              await load();
+                            },
+                          })
+                        }
                       >
                         <Trash2 className="h-4 w-4 text-[#FF626D]" />
                       </Button>
@@ -357,9 +369,16 @@ export const RoutineEditorScreen: React.FC<RoutineEditorScreenProps> = ({
         subtitle="Series, repeticiones, RIR, descanso, biserie y alternativas"
         tall
         footer={
-          <Button fullWidth size="lg" onClick={() => void handleSaveRe()}>
-            Guardar cambios
-          </Button>
+          <div className="space-y-2">
+            {targetsError && (
+              <p role="alert" className="text-[12px] text-[#FF626D]">
+                {targetsError}
+              </p>
+            )}
+            <Button fullWidth size="lg" disabled={Boolean(targetsError)} onClick={() => void handleSaveRe()}>
+              Guardar cambios
+            </Button>
+          </div>
         }
       >
         {editingRe && (
@@ -635,6 +654,7 @@ export const RoutineEditorScreen: React.FC<RoutineEditorScreenProps> = ({
           </div>
         </div>
       </BottomSheet>
+      {dialog}
     </div>
   );
 };

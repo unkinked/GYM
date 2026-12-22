@@ -445,7 +445,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
       }));
       return { days, exercises, preferences, substitutions, ratings, usage, inactiveExerciseIds };
     };
-    const mondayOf = (d: Date) => svc.isoWeekStart(d.toISOString());
+    const mondayOf = (d: Date, tz: string) => svc.isoWeekStart(d.toISOString(), tz);
     api.post('/rotations/generate', async (req, reply) => {
       const ctx = ctxOf(req);
       const prefs = ensurePrefs(ctx).rotation as { stablePercent?: number; cycleWeeks?: number };
@@ -454,7 +454,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
         stablePercent: z.number().min(0).max(100).optional(), seed: z.string().max(100).optional(), variant: z.number().int().min(0).default(0),
         availableEquipmentIds: z.array(z.string().uuid()).optional(), varietyPercent: z.number().min(0).max(100).optional(),
       }), req.body);
-      const cycleStart = b.cycleStart ?? mondayOf(new Date());
+      const cycleStart = b.cycleStart ?? mondayOf(new Date(), tzOf(ctx));
       const weeks = b.weeks ?? prefs.cycleWeeks ?? 4;
       const stablePercent = b.varietyPercent != null ? 100 - b.varietyPercent : b.stablePercent ?? prefs.stablePercent ?? 70;
       const seed = b.seed ?? `${b.routineId}:${cycleStart}`;
@@ -593,7 +593,13 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
         const expected = ifMatch ? Number(String(ifMatch).replace(/"/g, '')) : typeof body.version === 'number' ? body.version : null;
         return ok(update(ctxOf(req), resource, req.params.id, body, { expectedVersion: expected }));
       });
-      api.delete<{ Params: { id: string } }>(`/${resource}/:id`, async (req) => ok(softDelete(ctxOf(req), resource, req.params.id)));
+      api.delete<{ Params: { id: string } }>(`/${resource}/:id`, async (req) => {
+        const ctx = ctxOf(req);
+        const deleted = softDelete(ctx, resource, req.params.id);
+        // Un récord no puede quedarse apuntando a un entrenamiento borrado
+        if (resource === 'workouts') svc.rebuildRecords(ctx, all(db, 'SELECT DISTINCT exercise_id FROM workout_exercises WHERE workout_id = ?', req.params.id).map((r) => String(r.exercise_id)));
+        return ok(deleted);
+      });
     }
   }, { prefix: '/api/v1' });
 

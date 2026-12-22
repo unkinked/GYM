@@ -17,25 +17,28 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { COACH_CODE_TEXT, localExplanation, type CoachCode } from '../../../shared/logic/progression.js';
+import { recordEvent } from './events.js';
 import { progressionPrefsSchema } from '../db/entities.js';
 import type { ProgressionPreferences } from '../../../shared/types.js';
 
 export interface CoachAiProvider {
   readonly name: string;
-  complete(req: { system: string; user: string; maxTokens: number; signal: AbortSignal }): Promise<string>;
+  complete(req: { system: string; user: string; maxTokens: number; signal: AbortSignal; schema?: Record<string, unknown> }): Promise<string>;
 }
 export class CoachProviderError extends Error {
-  constructor(readonly kind: 'quota' | 'http' | 'network', readonly retryAfterSeconds: number | null = null) { super(kind); }
+  constructor(readonly kind: 'quota' | 'invalid_key' | 'model_unavailable' | 'http' | 'network', readonly retryAfterSeconds: number | null = null) { super(kind); }
 }
+
+/** Modelos que Groq retiró y su sustituto: así un .env antiguo sigue funcionando. */
+const RETIRED_MODELS: Record<string, string> = { 'llama-3.1-8b-instant': 'openai/gpt-oss-20b' };
 
 /** Groq (API compatible con OpenAI). Sólo se crea si hay clave en el entorno. */
 export function groqProvider(apiKey: string, model: string, baseUrl = 'https://api.groq.com/openai/v1'): CoachAiProvider {
   return {
     name: 'groq',
-    async complete({ system, user, maxTokens, signal }) {
-      let res: Response;
-      try {
-        res = await fetch(`${baseUrl}/chat/completions`, {
+    async complete({ system, user, maxTokens, signal, schema }) {
+      const ask = (format: Record<string, unknown>) =>
+        fetch(`${baseUrl}/chat/completions`, {
           method: 'POST', signal,
           headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -43,10 +46,17 @@ export function groqProvider(apiKey: string, model: string, baseUrl = 'https://a
             ...(model.startsWith('openai/gpt-oss-')
               ? { reasoning_effort: 'low', include_reasoning: false, max_completion_tokens: maxTokens + 800 }
               : { max_tokens: maxTokens }),
-            response_format: { type: 'json_object' },
+            response_format: format,
             messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
           }),
         });
+      const json = { type: 'json_object' };
+      const strict = schema && model.startsWith('openai/gpt-oss-');
+      let res: Response;
+      try {
+        res = await ask(strict ? { type: 'json_schema', json_schema: { name: 'explicacion', strict: true, schema } } : json);
+        // Si Groq rechaza el formato estricto, el JSON simple se valida igual al recibirlo
+        if (strict && res.status === 400) res = await ask(json);
       } catch (e) {
         if ((e as Error).name === 'AbortError') throw e;
         throw new CoachProviderError('network');
@@ -55,6 +65,8 @@ export function groqProvider(apiKey: string, model: string, baseUrl = 'https://a
         const ra = Number(res.headers.get('retry-after'));
         throw new CoachProviderError('quota', Number.isFinite(ra) && ra > 0 ? ra : null);
       }
+      if (res.status === 401 || res.status === 403) throw new CoachProviderError('invalid_key');
+      if (res.status === 404) throw new CoachProviderError('model_unavailable');
       if (!res.ok) throw new CoachProviderError('http');
       const j = (await res.json().catch(() => null)) as { choices?: Array<{ message?: { content?: unknown } }> } | null;
       const c = j?.choices?.[0]?.message?.content;
@@ -89,10 +101,20 @@ export type ExplainRequest = z.infer<typeof explainRequestSchema>;
 
 const aiResponseSchema = z.object({
   explicacion: z.string().min(1).max(700),
-  propuestas: z.array(z.object({ clave: z.string(), valor: z.union([z.number(), z.string()]), motivo: z.string().min(1).max(240) }).strict()).max(3).default([]),
-}).strict();
+  propuestas: z.array(z.unknown()).catch([]),
+});
+const proposalSchema = z.object({ clave: z.string(), valor: z.union([z.number(), z.string()]), motivo: z.string().min(1).max(240) }).strict();
 
-export type FallbackReason = 'disabled' | 'no_key' | 'no_consent' | 'rate_limited' | 'quota' | 'timeout' | 'invalid_response' | 'provider_error';
+/** Formato que se exige a Groq: sin preferencias permitidas sólo hay explicación. */
+function responseJsonSchema(allowed: readonly string[]): Record<string, unknown> {
+  const object = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+  return object({
+    explicacion: { type: 'string' },
+    ...(allowed.length ? { propuestas: { type: 'array', items: object({ clave: { type: 'string', enum: allowed }, valor: { anyOf: [{ type: 'number' }, { type: 'string' }] }, motivo: { type: 'string' } }) } } : {}),
+  });
+}
+
+export type FallbackReason = 'disabled' | 'no_key' | 'no_consent' | 'rate_limited' | 'quota' | 'timeout' | 'invalid_response' | 'invalid_key' | 'model_unavailable' | 'network' | 'provider_error';
 export interface PreferenceProposal {
   key: AiPreferenceKey;
   value: number | string;
@@ -200,11 +222,15 @@ export class CoachAi {
     if (bad.test(p.data.explicacion)) return null;
     const allowed = new Set(req.allowedChanges ?? []);
     const proposals: PreferenceProposal[] = [];
-    for (const x of p.data.propuestas) {
-      if (!allowed.has(x.clave as AiPreferenceKey)) return null;
+    // Una propuesta no permitida o mal formada se descarta; la explicación, ya validada, se conserva
+    for (const item of p.data.propuestas) {
+      const parsed = proposalSchema.safeParse(item);
+      if (!parsed.success || proposals.length >= 3) continue;
+      const x = parsed.data;
+      if (!allowed.has(x.clave as AiPreferenceKey)) continue;
       const key = x.clave as AiPreferenceKey;
       const v = keySchema(key).safeParse(x.valor);
-      if (!v.success || bad.test(x.motivo)) return null;
+      if (!v.success || bad.test(x.motivo)) continue;
       const current = prefs[key] as number | string;
       if (v.data === current || proposals.some((q) => q.key === key)) continue; // sin cambio o duplicada
       proposals.push({ key, value: v.data as number | string, current, reason: x.motivo, apply: { method: 'PATCH', path: '/api/v1/preferences', body: { progression: { [key]: v.data } } } });
@@ -231,7 +257,7 @@ export class CoachAi {
     let raw: string;
     try {
       raw = await Promise.race([
-        this.o.provider.complete({ system: SYSTEM_PROMPT, user, maxTokens: 400, signal: ac.signal }),
+        this.o.provider.complete({ system: SYSTEM_PROMPT, user, maxTokens: 400, signal: ac.signal, schema: responseJsonSchema(req.allowedChanges ?? []) }),
         new Promise<never>((_, rej) => ac.signal.addEventListener('abort', () => rej(Object.assign(new Error('timeout'), { name: 'AbortError' })), { once: true })),
       ]);
     } catch (e) {
@@ -239,7 +265,10 @@ export class CoachAi {
         this.cooldownUntil = this.now() + Math.min(3600, e.retryAfterSeconds ?? 60) * 1000;
         return fallback('quota');
       }
-      return fallback((e as Error).name === 'AbortError' ? 'timeout' : 'provider_error');
+      const reason: FallbackReason = (e as Error).name === 'AbortError' ? 'timeout'
+        : e instanceof CoachProviderError && e.kind !== 'http' && e.kind !== 'quota' ? e.kind : 'provider_error';
+      recordEvent({ level: 'warn', surface: 'local', message: `Groq no respondió (${reason}); se usó la explicación local` });
+      return fallback(reason);
     } finally {
       clearTimeout(timer);
     }
@@ -260,9 +289,10 @@ export function coachAiFromConfig(cfg: { COACH_AI_ENABLED: string; GROQ_API_KEY:
     const hit = sharedInstances.get(consentFile);
     if (hit) return hit;
   }
-  const p = provider !== undefined ? provider : cfg.GROQ_API_KEY ? groqProvider(cfg.GROQ_API_KEY, cfg.COACH_AI_MODEL) : null;
+  const model = RETIRED_MODELS[cfg.COACH_AI_MODEL] ?? cfg.COACH_AI_MODEL;
+  const p = provider !== undefined ? provider : cfg.GROQ_API_KEY ? groqProvider(cfg.GROQ_API_KEY.trim(), model) : null;
   const ai = new CoachAi({
-    enabled: cfg.COACH_AI_ENABLED === 'true', provider: p, model: cfg.COACH_AI_MODEL, timeoutMs: cfg.COACH_AI_TIMEOUT_MS,
+    enabled: cfg.COACH_AI_ENABLED === 'true', provider: p, model, timeoutMs: cfg.COACH_AI_TIMEOUT_MS,
     perMinute: cfg.COACH_AI_PER_MINUTE, perDay: cfg.COACH_AI_PER_DAY, consentFile,
   });
   if (provider === undefined) sharedInstances.set(consentFile, ai);

@@ -64,6 +64,11 @@ describe('Recorrido integral de pantallas y flujos de TRUE Gym', () => {
       expect(screen.getAllByRole('button', { name: /Completar serie 1/i }).length).toBeGreaterThan(0),
     );
     fireEvent.click(screen.getAllByRole('button', { name: /Completar serie 1/i })[0]);
+    // Sin peso escrito la app avisa antes de darla por hecha
+    fireEvent.click(await screen.findByRole('button', { name: 'Marcar así' }));
+    await waitFor(() =>
+      expect(useWorkoutStore.getState().activeWorkout?.exercises[0].sets[0].completed).toBe(true),
+    );
 
     // Finalizar entrenamiento → Vuelta a la calma → Resumen final
     fireEvent.click(screen.getByRole('button', { name: /Finalizar/i }));

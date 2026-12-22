@@ -57,8 +57,8 @@ const schema = z.object({
   /** Clave de Groq: SÓLO en el entorno del servidor (backend/.env), nunca en la app ni en Git. */
   GROQ_API_KEY: z.string().default(''),
   /** Modelo de Groq; verificar disponibilidad en la consola de Groq antes de activarlo. */
-  COACH_AI_MODEL: z.string().min(1).max(100).default('llama-3.1-8b-instant'),
-  COACH_AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+  COACH_AI_MODEL: z.string().min(1).max(100).default('openai/gpt-oss-20b'),
+  COACH_AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(15000),
   COACH_AI_PER_MINUTE: z.coerce.number().int().min(1).max(60).default(4),
   COACH_AI_PER_DAY: z.coerce.number().int().min(1).max(1000).default(40),
 });
@@ -67,7 +67,8 @@ export type Config = z.infer<typeof schema> & { corsOrigins: string[] };
 
 export function loadConfig(overrides: Partial<Record<keyof z.infer<typeof schema>, string | number>> = {}): Config {
   const parsed = schema.parse({ ...process.env, ...overrides });
-  if (parsed.JWT_SECRET.startsWith('dev-only') && parsed.NODE_ENV !== 'test' && parsed.DATABASE_PATH !== ':memory:') {
+  // La clave de ejemplo de .env.example es pública: con ella cualquiera podría firmarse un acceso
+  if (/^(dev-only|cambia-esto)/.test(parsed.JWT_SECRET) && parsed.NODE_ENV !== 'test' && parsed.DATABASE_PATH !== ':memory:') {
     throw new Error('JWT_SECRET no configurado: genera uno en backend/.env (ver docs/backend/README.md)');
   }
   return {

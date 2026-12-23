@@ -15,11 +15,11 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import type { Config } from '../config.js';
-import { type DB, all, get, run, schemaVersion } from '../db/database.js';
+import { type DB, all, get, run, schemaVersion, transaction } from '../db/database.js';
 import { AppError, notFound, unauthorized } from '../lib/errors.js';
 import { ok, parse } from '../lib/http.js';
 import { nowIso } from '../lib/util.js';
-import { createPairingCode, invalidatePairingCodes, pairingStatus, authorizeRemoteQr } from '../modules/auth.js';
+import { createPairingCode, invalidatePairingCodes, pairingStatus, authorizeRemoteQr, passwordSchema, setAccess, usernameSchema } from '../modules/auth.js';
 import { createBackup, listBackups, nextAutoBackupAt, pruneBackups, resolveBackup, verifyBackup } from '../modules/backup.js';
 import { addPerson, listFeedback, listPeople, MAX_PEOPLE, ownerId, requirePerson } from '../modules/people.js';
 import { recentEvents, recordEvent } from '../modules/events.js';
@@ -144,14 +144,13 @@ export function registerServerPanel(app: FastifyInstance, deps: PanelDeps): void
 
     // --- Vinculación
     p.post('/server/api/pairing', async (req) => {
-      const b = parse(z.object({ minutes: z.number().int().min(1).max(60).optional(), method: z.enum(['qr', 'manual', 'remote']).optional(), personId: z.string().uuid().optional() }), req.body ?? {});
-      if (b.personId) requirePerson(db, b.personId);
+      const b = parse(z.object({ minutes: z.number().int().min(1).max(60).optional(), method: z.enum(['qr', 'manual', 'remote']).optional() }), req.body ?? {});
       const remote = b.method === 'remote';
       if (remote && (config.REMOTE_ENABLED !== 'true' || !/^https:\/\/[a-z0-9.-]+\/?$/i.test(config.PUBLIC_URL))) {
         throw new AppError(409, 'INVALID_STATE', 'El acceso por internet no está configurado en este PC. En el Wi-Fi de casa usa «Generar QR».');
       }
       // Una base nueva aún no tiene usuario: lo crea /auth/pair al vincular el primer teléfono
-      const c = createPairingCode(db, remote ? 2 : b.minutes ?? config.PAIRING_TTL_MINUTES, b.method === 'manual' ? 'manual' : 'qr', b.personId ?? null);
+      const c = createPairingCode(db, remote ? 2 : b.minutes ?? config.PAIRING_TTL_MINUTES, b.method === 'manual' ? 'manual' : 'qr');
       if (remote) authorizeRemoteQr(db, c.code);
       const lan = deps.lan();
       const tls = deps.tls();
@@ -179,10 +178,22 @@ export function registerServerPanel(app: FastifyInstance, deps: PanelDeps): void
     // --- Personas y sugerencias
     p.get('/server/api/people', async () => ok({ max: MAX_PEOPLE, items: listPeople(db) }));
     p.post('/server/api/people', async (req) => {
-      const b = parse(z.object({ name: z.string().trim().min(1).max(60) }).strict(), req.body);
-      const r = addPerson(db, b.name);
+      const b = parse(z.object({ name: z.string().trim().min(1).max(60), username: usernameSchema, password: passwordSchema }).strict(), req.body);
+      // Todo o nada: sin acceso, la persona ocuparía una plaza sin poder entrar
+      const r = transaction(db, () => {
+        const person = addPerson(db, b.name);
+        setAccess(db, person.id, b.username, b.password);
+        return person;
+      });
       recordEvent({ level: 'info', surface: 'local', message: 'Persona añadida desde el panel' });
       return ok(r);
+    });
+    p.put<{ Params: { id: string } }>('/server/api/people/:id/access', async (req) => {
+      const b = parse(z.object({ username: usernameSchema, password: passwordSchema }).strict(), req.body);
+      requirePerson(db, req.params.id);
+      setAccess(db, req.params.id, b.username, b.password);
+      recordEvent({ level: 'info', surface: 'local', message: 'Acceso con contraseña cambiado desde el panel' });
+      return ok({ updated: true });
     });
     p.get('/server/api/feedback', async () => ok(listFeedback(db)));
 

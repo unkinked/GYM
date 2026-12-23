@@ -102,3 +102,6 @@ La app se firma con una clave nueva: ver [FIRMA_ANDROID.md](docs/frontend/FIRMA_
 
 ## 23 de diciembre de 2026 · RC6.5
 versionCode 12, migración `0103`. Peso recomendado tras cada serie y para la semana siguiente, entrenador con preguntas abiertas, avatar de músculos sentidos (rehecho aquí, no es el código del PC del trabajo), cambio de ejercicio con explicación y confirmación, definición por peso en lugar de fecha, barra inferior oculta con el teclado, sugerencias y hasta 3 personas por servidor (`backend/src/modules/people.ts`). Backend 158 pruebas aprobadas y una omitida, frontend 133. Falta probar en Android físico y con Groq real. **Al unir el código del PC del trabajo:** no traer los apartados que el usuario pidió quitar (preguntarle cuáles) y resolver la entidad `sensation-reports` a favor de esta rama.
+
+## 23 de diciembre de 2026 · RC6.6
+versionCode 13, migración `0104`. Las personas añadidas entran con usuario y contraseña (`AccountSignIn.tsx`, `/auth/sign-in`), no con QR. La dirección del servidor se incluye al compilar con `VITE_SERVER_URL` en `frontend/.env.production.local`, fuera de Git porque el repositorio es público; sin ella, la app pide la dirección. Backend 160 pruebas aprobadas y una omitida, frontend 135.

@@ -16,7 +16,7 @@
     const r = await fetch(`/server/api/${path}`, { ...opts, headers: { 'X-Admin-Key': key || '', ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
     const body = await r.json().catch(() => ({}));
     if (r.status === 401) { showLogin(); throw new Error('No autorizado'); }
-    if (!r.ok) throw new Error(body?.error?.message || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(body?.error?.details?.[0]?.message || body?.error?.message || `HTTP ${r.status}`);
     return body.data;
   }
   function showLogin() { $('app').hidden = true; $('login').hidden = false; $('state').textContent = 'sin acceso'; $('state').className = 'pill bad'; }
@@ -68,23 +68,46 @@
   async function loadPeople() {
     const r = await api('people');
     people = r.items;
-    $('people').innerHTML = people.length ? people.map((p) => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${p.phones} teléfono(s)</span></td><td>${p.workouts}</td><td>${p.recent.map((w) => `${esc(w.title)} <span class="muted">· ${fmtDate(w.startedAt)} · ${w.sets} series</span>`).join('<br>') || '<span class="muted">Aún no entrena con la app</span>'}</td><td>${fmtDate(p.lastSyncAt)}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">Vincula primero tu teléfono.</td></tr>';
-    const full = people.length >= r.max;
-    $('addPersonRow').hidden = full || !people.length;
-    $('peopleMsg').textContent = full ? `Máximo de ${r.max} personas alcanzado.` : '';
-    const selected = $('pairPerson').value;
-    $('pairPerson').innerHTML = people.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('') || '<option value="">Tú</option>';
-    if (people.some((p) => p.id === selected)) $('pairPerson').value = selected;
+    $('people').innerHTML = people.length ? people.map((p) => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${p.username ? `usuario: ${esc(p.username)} · ` : ''}${p.phones} teléfono(s)</span></td><td>${p.workouts}</td><td>${p.recent.map((w) => `${esc(w.title)} <span class="muted">· ${fmtDate(w.startedAt)} · ${w.sets} series</span>`).join('<br>') || '<span class="muted">Aún no entrena con la app</span>'}</td><td>${fmtDate(p.lastSyncAt)}</td><td><button data-access="${esc(p.id)}">${p.username ? 'Cambiar contraseña' : 'Crear acceso'}</button></td></tr>`).join('') : '<tr><td colspan="5" class="muted">Vincula primero tu teléfono.</td></tr>';
+    peopleMax = r.max;
+    for (const b of document.querySelectorAll('[data-access]')) b.onclick = () => editAccess(people.find((p) => p.id === b.dataset.access));
+    showAccessForm();
   }
-  $('addPersonBtn').onclick = async () => {
+  // El mismo formulario añade una persona o cambia el acceso de otra. No se vacía al refrescar el panel.
+  let peopleMax = 3;
+  let editing = null;
+  function showAccessForm() {
+    const full = people.length >= peopleMax;
+    $('accessRow').hidden = $('accessTitle').hidden = !editing && (full || !people.length);
+    $('accessTitle').textContent = editing ? `Acceso de «${editing.name}»` : 'Añadir persona';
+    $('personName').hidden = Boolean(editing);
+    $('accessBtn').textContent = editing ? 'Guardar acceso' : 'Añadir persona';
+    $('accessCancel').hidden = !editing;
+    if (full && !editing && !$('peopleMsg').textContent) $('peopleMsg').textContent = `Máximo de ${peopleMax} personas alcanzado.`;
+  }
+  function editAccess(person) {
+    editing = person;
+    $('personUser').value = person?.username ?? '';
+    $('personPass').value = '';
+    $('peopleMsg').textContent = person?.username ? 'Al cambiar la contraseña se cierra su sesión en los teléfonos donde entró con ella.' : '';
+    showAccessForm();
+    if (person) $('personUser').focus();
+  }
+  $('accessCancel').onclick = () => editAccess(null);
+  $('accessBtn').onclick = async () => {
     const name = $('personName').value.trim();
-    if (!name) return $('personName').focus();
+    const access = { username: $('personUser').value.trim(), password: $('personPass').value };
     try {
-      const r = await api('people', { method: 'POST', body: JSON.stringify({ name }) });
+      if (editing) await api(`people/${editing.id}/access`, { method: 'PUT', body: JSON.stringify(access) });
+      else {
+        if (!name) return $('personName').focus();
+        await api('people', { method: 'POST', body: JSON.stringify({ name, ...access }) });
+      }
+      const who = editing?.name ?? name;
       $('personName').value = '';
+      editAccess(null);
+      $('peopleMsg').textContent = `Listo. «${who}» ya puede entrar en la app con el usuario ${access.username.toLowerCase()}.`;
       await loadPeople();
-      $('pairPerson').value = r.id;
-      $('peopleMsg').textContent = `${name} añadido. Ahora genera su QR en «Vincular teléfono».`;
     } catch (e) { $('peopleMsg').textContent = e.message; }
   };
   async function loadFeedback() {
@@ -94,7 +117,7 @@
   async function loadDevices() {
     const d = await api('devices');
     $('devices').innerHTML = d.length ? d.map((x) => `<tr><td>${esc(x.name)}<br><span class="muted">${esc(nameOf(x.personId))} · ${esc(x.platform)} · ${x.revokedAt ? '<span class="err">revocado</span>' : 'activo'}</span></td><td>${fmtDate(x.lastPushAt || x.lastPullAt || x.lastSeenAt)}</td><td>${x.revokedAt ? '' : `<button class="danger" data-revoke="${esc(x.id)}">Revocar</button>`}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">Ningún dispositivo vinculado todavía.</td></tr>';
-    for (const btn of document.querySelectorAll('[data-revoke]')) btn.onclick = async () => { if (!confirm('¿Revocar este dispositivo? Tendrá que vincularse de nuevo.')) return; await api(`devices/${btn.dataset.revoke}/revoke`, { method: 'POST', body: '{}' }); refresh(); };
+    for (const btn of document.querySelectorAll('[data-revoke]')) btn.onclick = async () => { if (!confirm('¿Revocar este dispositivo? Tendrá que vincularse o iniciar sesión de nuevo. Si alguien más conoce la contraseña, cámbiala también.')) return; await api(`devices/${btn.dataset.revoke}/revoke`, { method: 'POST', body: '{}' }); refresh(); };
   }
   async function loadMedia() {
     const d = await api('media');
@@ -133,7 +156,7 @@
   let pairTimer = null;
   async function startPair(method) {
     clearInterval(pairTimer);
-    const r = await api('pairing', { method: 'POST', body: JSON.stringify({ method, ...($('pairPerson').value ? { personId: $('pairPerson').value } : {}) }) });
+    const r = await api('pairing', { method: 'POST', body: JSON.stringify({ method }) });
     $('qrBox').style.display = 'flex';
     $('qr').style.display = method === 'manual' ? 'none' : 'block';
     $('qr').innerHTML = r.qrSvg;
@@ -157,8 +180,7 @@
   }
   $('pairBtn').onclick = () => startPair('qr').catch((e) => alert(e.message));
   $('remotePairBtn').onclick = () => {
-    const person = nameOf($('pairPerson').value);
-    if (confirm(`¿Autorizar durante dos minutos un teléfono por internet para «${person === '—' ? 'Tú' : person}»? Quien lo escanee verá los datos de esa persona. Mantén el QR privado.`)) {
+    if (confirm(`¿Autorizar durante dos minutos un teléfono tuyo por internet? Quien lo escanee verá tus datos. Mantén el QR privado.`)) {
       startPair('remote').catch((e) => alert(e.message));
     }
   };

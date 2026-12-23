@@ -81,9 +81,16 @@
 
   <section class="wide">
     <h2>Personas</h2>
-    <p class="muted" style="margin:0">Cada persona tiene sus propios datos. Añádela y genera después su QR en «Vincular teléfono». Desde aquí ves su actividad: avísale antes.</p>
-    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Nombre</th><th>Entrenamientos</th><th>Últimos</th><th>Última sync</th></tr></thead><tbody id="people"></tbody></table></div>
-    <div class="row" id="addPersonRow"><input id="personName" maxlength="60" placeholder="Nombre de tu compañero" aria-label="Nombre de la persona" style="max-width:260px"><button id="addPersonBtn">Añadir persona</button></div>
+    <p class="muted" style="margin:0">Cada persona tiene sus propios datos. Añádela con un usuario y una contraseña: con eso entra en la app desde cualquier lugar, sin QR. Desde aquí ves su actividad: avísale antes.</p>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Nombre</th><th>Entrenamientos</th><th>Últimos</th><th>Última sync</th><th></th></tr></thead><tbody id="people"></tbody></table></div>
+    <div id="accessTitle" class="muted" style="margin-top:12px">Añadir persona</div>
+    <div class="row" id="accessRow">
+      <input id="personName" maxlength="60" placeholder="Nombre" aria-label="Nombre de la persona" autocomplete="off" style="max-width:200px">
+      <input id="personUser" maxlength="30" placeholder="Usuario" aria-label="Usuario" autocomplete="off" autocapitalize="none" spellcheck="false" style="max-width:200px">
+      <input id="personPass" type="password" maxlength="200" placeholder="Contraseña (mínimo 8)" aria-label="Contraseña" autocomplete="new-password" style="max-width:220px">
+      <button id="accessBtn">Añadir persona</button>
+      <button id="accessCancel" hidden>Cancelar</button>
+    </div>
     <div id="peopleMsg" class="note"></div>
   </section>
 
@@ -94,8 +101,7 @@
 
   <section>
     <h2>Vincular teléfono</h2>
-    <p class="muted" style="margin:0">Genera un código de un solo uso. Escanéalo con la app TRUE Gym. Por Wi‑Fi, el teléfono debe estar en la misma red.</p>
-    <div class="row"><label for="pairPerson" class="muted" style="align-self:center">¿De quién es el teléfono?</label><select id="pairPerson" style="background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px"></select></div>
+    <p class="muted" style="margin:0">Sólo para tus propios teléfonos: quien use este código ve tus datos. Los demás entran con su usuario y contraseña. Genera un código de un solo uso. Escanéalo con la app TRUE Gym. Por Wi‑Fi, el teléfono debe estar en la misma red.</p>
     <div class="row">
       <button id="pairBtn">Generar QR</button>
       <button id="remotePairBtn">QR remoto · 2 min</button>

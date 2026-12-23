@@ -336,6 +336,18 @@ export const apiClient = {
     return res.data;
   },
 
+  async signIn(payload: { username: string; password: string; deviceId: string; deviceName: string; platform: string }): Promise<AuthTokens> {
+    const res = await request<AuthTokens>('/auth/sign-in', {
+      method: 'POST',
+      skipAuth: true,
+      carriesCredentials: true,
+      body: JSON.stringify(payload),
+    });
+    await storageService.setAuthTokens(res.data);
+    await storageService.setFullResync('pair');
+    return res.data;
+  },
+
   async login(deviceId: string, password: string): Promise<AuthTokens> {
     const res = await request<AuthTokens>('/auth/login', {
       method: 'POST',

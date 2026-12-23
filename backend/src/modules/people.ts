@@ -33,7 +33,7 @@ export function ownerId(db: DB): string | null {
 
 export function listPeople(db: DB) {
   const owner = ownerId(db);
-  return all(db, 'SELECT id, name FROM users ORDER BY created_at, rowid').map((u) => {
+  return all(db, 'SELECT id, name, username FROM users ORDER BY created_at, rowid').map((u) => {
     const id = String(u.id);
     const w = get(db, "SELECT COUNT(*) AS n, MAX(started_at) AS last FROM workouts WHERE user_id = ? AND deleted_at IS NULL AND status = 'finished'", id);
     const d = get(db, 'SELECT COUNT(*) AS n, MAX(COALESCE(last_push_at, last_seen_at)) AS last FROM devices WHERE user_id = ? AND revoked_at IS NULL', id);
@@ -42,7 +42,7 @@ export function listPeople(db: DB) {
           WHERE we.workout_id = w.id AND s.completed = 1 AND s.deleted_at IS NULL AND we.deleted_at IS NULL) AS sets
       FROM workouts w WHERE w.user_id = ? AND w.deleted_at IS NULL AND w.status = 'finished' ORDER BY w.started_at DESC LIMIT 5`, id);
     return {
-      id, name: u.name ? String(u.name) : id === owner ? 'Tú' : 'Sin nombre', owner: id === owner,
+      id, name: u.name ? String(u.name) : id === owner ? 'Tú' : 'Sin nombre', owner: id === owner, username: u.username ? String(u.username) : null,
       workouts: Number(w?.n ?? 0), lastWorkoutAt: (w?.last as string) ?? null, phones: Number(d?.n ?? 0), lastSyncAt: (d?.last as string) ?? null,
       recent: recent.map((r) => ({ title: String(r.title), startedAt: String(r.started_at), sets: Number(r.sets) })),
     };

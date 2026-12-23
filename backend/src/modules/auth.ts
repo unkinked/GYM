@@ -51,7 +51,7 @@ export function verifyPassword(pw: string, stored: string): boolean {
 // ------------------------------------------------------------------ Emparejamiento
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const normalizeCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
-export function createPairingCode(db: DB, ttlMinutes = 10, method: 'qr' | 'manual' | 'cli' = 'cli', userId: string | null = null): { id: string; code: string; expiresAt: string } {
+export function createPairingCode(db: DB, ttlMinutes = 10, method: 'qr' | 'manual' | 'cli' = 'cli'): { id: string; code: string; expiresAt: string } {
   // 8 símbolos de un alfabeto de 31 (sin 0/O/1/I/L) ≈ 39,6 bits; sesgo de módulo despreciable para un código de minutos
   const bytes = randomBytes(8);
   const raw = [...bytes].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
@@ -60,7 +60,7 @@ export function createPairingCode(db: DB, ttlMinutes = 10, method: 'qr' | 'manua
   const id = uuid();
   // Los códigos usados se conservan 1 día (estado en el panel); los caducados sin usar se eliminan
   run(db, 'DELETE FROM pairing_codes WHERE (used_at IS NULL AND expires_at < ?) OR (used_at IS NOT NULL AND used_at < ?)', nowIso(), new Date(Date.now() - 86400000).toISOString());
-  run(db, 'INSERT INTO pairing_codes (code_hash, expires_at, created_at, id, method, user_id) VALUES (?,?,?,?,?,?)', sha256(normalizeCode(code)), expiresAt, nowIso(), id, method, userId);
+  run(db, 'INSERT INTO pairing_codes (code_hash, expires_at, created_at, id, method) VALUES (?,?,?,?,?)', sha256(normalizeCode(code)), expiresAt, nowIso(), id, method);
   return { id, code, expiresAt };
 }
 
@@ -122,6 +122,54 @@ export function authenticate(db: DB, cfg: Config, req: FastifyRequest): AuthInfo
   return { userId: String(p.sub), deviceId: String(p.did) };
 }
 
+function registerDevice(db: DB, userId: string, d: { deviceId: string; deviceName: string; platform: string }, via: string): void {
+  const existing = get(db, 'SELECT user_id FROM devices WHERE id = ?', d.deviceId);
+  if (existing && existing.user_id !== userId) throw new AppError(409, 'CONFLICT', 'Este teléfono ya tiene los datos de otra persona. Reinstala la app para cambiar de cuenta.');
+  if (existing) {
+    // El mismo teléfono entra de nuevo: se revocan sus refresh tokens anteriores (rotación de credenciales)
+    run(db, 'UPDATE refresh_tokens SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL', nowIso(), d.deviceId);
+    run(db, 'UPDATE devices SET name = ?, platform = ?, revoked_at = NULL, last_seen_at = ?, paired_via = ? WHERE id = ?', d.deviceName, d.platform, nowIso(), via, d.deviceId);
+  } else run(db, 'INSERT INTO devices (id, user_id, name, platform, created_at, last_seen_at, paired_via) VALUES (?,?,?,?,?,?,?)', d.deviceId, userId, d.deviceName, d.platform, nowIso(), nowIso(), via);
+}
+
+// ------------------------------------------------------------------ Usuario y contraseña
+export const LOGIN_MAX_FAILURES = 5;
+export const LOGIN_LOCK_MINUTES = 15;
+export const normalizeUsername = (u: string): string => u.trim().toLowerCase();
+export const usernameSchema = z.string().transform(normalizeUsername).pipe(z.string().regex(/^[a-z0-9._-]{3,30}$/, 'El usuario debe tener de 3 a 30 letras sin tilde, números, puntos o guiones'));
+export const passwordSchema = z.string().min(8, 'La contraseña debe tener al menos 8 caracteres').max(200);
+
+/** Pone o cambia el acceso de una persona. Cambiarlo cierra la sesión de los teléfonos que entraron con contraseña. */
+export function setAccess(db: DB, userId: string, username: string, password: string): void {
+  const passwordHash = hashPassword(password);
+  transaction(db, () => {
+    if (get(db, 'SELECT 1 AS x FROM users WHERE username = ? AND id <> ?', username, userId)) throw new AppError(409, 'CONFLICT', 'Ese usuario ya existe. Elige otro.');
+    run(db, 'UPDATE users SET username = ?, password_hash = ?, updated_at = ? WHERE id = ?', username, passwordHash, nowIso(), userId);
+    run(db, 'DELETE FROM login_failures WHERE username = ?', username);
+    run(db, "UPDATE refresh_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND device_id IN (SELECT id FROM devices WHERE user_id = ? AND paired_via = 'password')", nowIso(), userId);
+    run(db, "UPDATE devices SET revoked_at = ? WHERE user_id = ? AND paired_via = 'password' AND revoked_at IS NULL", nowIso(), userId);
+  });
+}
+
+let decoyHash: string | null = null;
+/** Comprueba usuario y contraseña. No revela si falló el usuario o la contraseña, ni por el mensaje ni por el tiempo. */
+function checkCredentials(db: DB, username: string, password: string): string {
+  const since = new Date(Date.now() - LOGIN_LOCK_MINUTES * 60_000).toISOString();
+  run(db, 'DELETE FROM login_failures WHERE at < ?', since);
+  if (Number(get(db, 'SELECT COUNT(*) AS n FROM login_failures WHERE username = ?', username)?.n ?? 0) >= LOGIN_MAX_FAILURES) {
+    throw new AppError(429, 'RATE_LIMITED', `Demasiados intentos fallidos. Espera ${LOGIN_LOCK_MINUTES} minutos.`);
+  }
+  const u = get(db, 'SELECT id, password_hash FROM users WHERE username = ?', username);
+  decoyHash ??= hashPassword(randomBytes(16).toString('hex'));
+  const valid = verifyPassword(password, String(u?.password_hash ?? decoyHash));
+  if (!u?.password_hash || !valid) {
+    run(db, 'INSERT INTO login_failures (username, at) VALUES (?,?)', username, nowIso());
+    throw unauthorized('Usuario o contraseña incorrectos');
+  }
+  run(db, 'DELETE FROM login_failures WHERE username = ?', username);
+  return String(u.id);
+}
+
 const remoteInvite = new WeakMap<DB, {hash:string; until:number}>();
 
 export function authorizeRemoteQr(db: DB, code: string) {
@@ -145,19 +193,13 @@ export function authRoutes(app: FastifyInstance, db: DB, cfg: Config, remote = f
       run(db, 'UPDATE pairing_codes SET used_at = ?, used_by_device_id = ? WHERE code_hash = ?', nowIso(), body.deviceId, code.code_hash);
       if (remote) remoteInvite.delete(db);
       const via = code.method ? String(code.method) : 'cli';
-      // El código lleva a quién pertenece; sin persona indicada, es del dueño del servidor
-      let userId = code.user_id ? String(code.user_id) : ownerId(db);
+      // Los códigos sólo vinculan teléfonos del dueño; las demás personas entran con usuario y contraseña
+      let userId = ownerId(db);
       if (!userId) {
         userId = uuid();
         run(db, 'INSERT INTO users (id, created_at, updated_at) VALUES (?,?,?)', userId, nowIso(), nowIso());
       }
-      const existing = get(db, 'SELECT user_id FROM devices WHERE id = ?', body.deviceId);
-      if (existing && existing.user_id !== userId) throw new AppError(409, 'CONFLICT', 'Este teléfono ya está vinculado a otra persona. Reinstala la app para cambiarlo.');
-      if (existing) {
-        // Re-vinculación del mismo dispositivo: se revocan sus refresh tokens anteriores (rotación de credenciales)
-        run(db, 'UPDATE refresh_tokens SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL', nowIso(), body.deviceId);
-        run(db, 'UPDATE devices SET name = ?, platform = ?, revoked_at = NULL, last_seen_at = ?, paired_via = ? WHERE id = ?', body.deviceName, body.platform, nowIso(), via, body.deviceId);
-      } else run(db, 'INSERT INTO devices (id, user_id, name, platform, created_at, last_seen_at, paired_via) VALUES (?,?,?,?,?,?,?)', body.deviceId, userId, body.deviceName, body.platform, nowIso(), nowIso(), via);
+      registerDevice(db, userId, body, via);
       return issueTokens(db, cfg, userId, body.deviceId).data;
     });
     if ('failed' in result) {
@@ -171,6 +213,16 @@ export function authRoutes(app: FastifyInstance, db: DB, cfg: Config, remote = f
     }
     reply.code(201);
     return ok(result);
+  });
+
+  const signInSchema = z.object({ username: z.string().min(1).max(60).transform(normalizeUsername), password: z.string().min(1).max(200), deviceId: z.string().uuid(), deviceName: z.string().min(1).max(100), platform: z.string().max(30).default('android') });
+  app.post('/auth/sign-in', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
+    const body = parse(signInSchema, req.body);
+    const userId = checkCredentials(db, body.username, body.password);
+    return ok(transaction(db, () => {
+      registerDevice(db, userId, body, 'password');
+      return issueTokens(db, cfg, userId, body.deviceId).data;
+    }));
   });
 
   app.post('/auth/login', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {

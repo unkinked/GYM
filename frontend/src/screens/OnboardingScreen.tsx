@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { PhaseType, Profile, Routine, RoutineDay, WeightUnit } from '@/types/api';
 import { Badge } from '@/design-system/Badge';
+import { AccountSignIn } from '@/components/AccountSignIn';
 import { BrandLogo } from '@/design-system/BrandLogo';
 import { Button } from '@/design-system/Button';
 import { Card } from '@/design-system/Card';
@@ -105,6 +106,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
   const [pcStep, setPcStep] = useState(2); // 2=Vincular, 3=Recuperar, 4=Perfil, 5=Rutina, 6=Multimedia
   const [offlineStep, setOfflineStep] = useState(2); // 2..9
   const [saving, setSaving] = useState(false);
+
+  const [withAccount, setWithAccount] = useState(false); // Entrar con usuario y contraseña en vez de QR
 
   // Estado compartido de vinculación PC / QR (nunca prellenar localhost en Android físico)
   const [qrOpen, setQrOpen] = useState(false);
@@ -420,6 +423,20 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
     }
   };
 
+  /** Tras iniciar sesión: una cuenta nueva no tiene historial que recuperar y pasa directa al perfil. */
+  const handleSignedIn = async () => {
+    await hapticSuccess();
+    const summary = await apiClient.getInitialSyncSummary().catch(() => null);
+    if (summary && !summary.workouts && !summary.routines) {
+      await syncEngine.syncNow();
+      await hydrateProfileFromLocalDb();
+      setPcStep(4);
+      return;
+    }
+    setPcStep(3);
+    void loadServerRecoverySummary();
+  };
+
   const handleRecoverFromServer = async () => {
     setRecovering(true);
     try {
@@ -699,8 +716,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
                 <span className="text-[var(--tg-accent)]">Sin distracciones.</span>
               </h1>
               <p className="text-[14.5px] text-[var(--tg-text-secondary)] leading-relaxed">
-                Vincula este teléfono con tu PC mediante código QR para recuperar tu historial real
-                de Hevy, tu rutina semanal y tus videos offline — o comienza sin conexión ahora mismo.
+                Inicia sesión con el usuario y la contraseña que te dieron. Si el servidor es tuyo,
+                también puedes vincular el teléfono con el QR de tu PC.
               </p>
             </div>
 
@@ -708,7 +725,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
               {[
                 {
                   icon: <CloudDownload className="h-4 w-4 text-[var(--tg-accent)]" />,
-                  text: 'Recupera íntegramente tu historial de Hevy desde tu PC',
+                  text: 'Tus entrenamientos quedan copiados en el servidor',
                 },
                 {
                   icon: <Dumbbell className="h-4 w-4 text-[var(--tg-accent)]" />,
@@ -732,7 +749,19 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
         )}
 
         {/* ======================== RUTA PC — PASO 2: VINCULAR CON MI PC ======================== */}
-        {mode === 'pc_install' && pcStep === 2 && (
+        {mode === 'pc_install' && pcStep === 2 && withAccount && (
+          <div className="space-y-4">
+            <div>
+              <Badge tone="accent">Paso 2 · Tu cuenta</Badge>
+              <h2 className="text-[24px] font-black text-[var(--tg-text)] mt-1.5">Iniciar sesión</h2>
+              <p className="text-[13.5px] text-[var(--tg-text-secondary)] mt-1 leading-relaxed">
+                Tus datos se guardan en el PC de quien administra el servidor, y esa persona puede verlos.
+              </p>
+            </div>
+            <Card><AccountSignIn onSignedIn={handleSignedIn} /></Card>
+          </div>
+        )}
+        {mode === 'pc_install' && pcStep === 2 && !withAccount && (
           <div className="space-y-4">
             <div>
               <Badge tone="accent">Paso 2 · Conexión segura LAN</Badge>
@@ -853,7 +882,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
         {mode === 'pc_install' && pcStep === 3 && (
           <div className="space-y-4">
             <div>
-              <Badge tone="accent">Paso 3 · Historial real de Hevy</Badge>
+              <Badge tone="accent">Paso 3 · Tu historial</Badge>
               <h2 className="text-[24px] font-black text-[var(--tg-text)] mt-1.5">
                 Recuperar datos del PC
               </h2>
@@ -1641,6 +1670,19 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
               fullWidth
               onClick={() => {
                 void hapticLight();
+                setWithAccount(true);
+                setMode('pc_install');
+                setPcStep(2);
+              }}
+            >
+              <span>Iniciar sesión</span>
+            </Button>
+            <Button
+              variant="secondary"
+              fullWidth
+              onClick={() => {
+                void hapticLight();
+                setWithAccount(false);
                 setMode('pc_install');
                 setPcStep(2);
                 setQrOpen(true);
@@ -1654,6 +1696,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
                 variant="secondary"
                 onClick={() => {
                   void hapticLight();
+                  setWithAccount(false);
                   setMode('pc_install');
                   setPcStep(2);
                 }}
@@ -1686,7 +1729,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
             }}
           >
             <WifiOff className="h-4 w-4" />
-            <span>Mi PC no está disponible · Continuar sin conexión</span>
+            <span>{withAccount ? 'Continuar sin cuenta' : 'Mi PC no está disponible · Continuar sin conexión'}</span>
           </Button>
         )}
 

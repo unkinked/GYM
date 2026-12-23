@@ -1,5 +1,9 @@
 # Cambios del contrato
 
+## RC6.6 · 2026-12-23 (compatible, aditivo)
+- `POST /auth/sign-in` con usuario y contraseña (se crean en el panel). Cinco fallos bloquean ese usuario 15 minutos. Cambiar la contraseña cierra las sesiones abiertas con ella.
+- Los códigos y QR sólo vinculan teléfonos del dueño del servidor; las demás personas entran con su cuenta.
+
 ## RC6.5 · 2026-12-23 (compatible, aditivo)
 - Recursos sincronizables `sensation-reports` (músculos sentidos por ejercicio) y `app-feedback` (sugerencias).
 - `shared/logic/load-advisor.ts`: `planLoad` recomienda el peso de la próxima serie o el de inicio, con opciones reales según la escala.

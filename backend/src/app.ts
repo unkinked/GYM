@@ -164,7 +164,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
   });
 
   await app.register(async (api) => {
-    const PUBLIC = new Set(['/api/v1/health', '/api/v1/auth/pair', '/api/v1/auth/login', '/api/v1/auth/refresh', '/api/v1/credits', '/api/v1/server/info', '/api/v1/server/ca.pem']);
+    const PUBLIC = new Set(['/api/v1/health', '/api/v1/auth/pair', '/api/v1/auth/login', '/api/v1/auth/sign-in', '/api/v1/auth/refresh', '/api/v1/credits', '/api/v1/server/info', '/api/v1/server/ca.pem']);
     api.addHook('onRequest', async (req) => {
       const path = req.url.split('?')[0]!;
       if (PUBLIC.has(path)) return;

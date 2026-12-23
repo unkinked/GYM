@@ -2,8 +2,9 @@
 import { randomUUID as id } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { planLoad, type AdvisorInput, type AdvisorSet } from '../../shared/logic/load-advisor.js';
-import { createPairingCode } from '../src/modules/auth.js';
+import { setAccess } from '../src/modules/auth.js';
 import { addPerson, listPeople, scopeIds, unscopeIds } from '../src/modules/people.js';
+import { adminKey } from '../src/modules/server-host.js';
 import { setup } from './helpers.js';
 
 const NOW = '2026-12-23T18:00:00.000Z';
@@ -14,10 +15,12 @@ const EXERCISE = '30000000-0000-4000-8000-000000000001';
 const op = (entity: string, entityId: string, data: Record<string, unknown>) => ({ opId: id(), entity, entityId, op: 'upsert', baseVersion: null, data });
 
 type Pc = Awaited<ReturnType<typeof setup>>;
-async function phone(pc: Pc, personId: string | null) {
+const signIn = (pc: Pc, username: string, password: string, deviceId = id()) =>
+  pc.app.inject({ method: 'POST', url: '/api/v1/auth/sign-in', payload: { username, password, deviceId, deviceName: 'Otro' } });
+async function phone(pc: Pc, personId: string) {
   const deviceId = id();
-  const { code } = createPairingCode(pc.db, undefined, 'cli', personId);
-  const paired = await pc.app.inject({ method: 'POST', url: '/api/v1/auth/pair', payload: { pairingCode: code, deviceId, deviceName: 'Otro' } });
+  setAccess(pc.db, personId, 'mate', 'clave-de-prueba');
+  const paired = await signIn(pc, 'Mate', 'clave-de-prueba', deviceId);
   const tokens = paired.json().data;
   const call = async (method: string, url: string, payload?: unknown) => {
     const r = await pc.app.inject({ method: method as 'GET', url: `/api/v1${url}`, payload: payload as never, headers: { authorization: `Bearer ${tokens.accessToken}` } });
@@ -65,9 +68,47 @@ describe('hasta tres personas en el mismo servidor', () => {
     const second = addPerson(pc.db, 'B').id;
     addPerson(pc.db, 'C');
     expect(() => addPerson(pc.db, 'D')).toThrow(/3 personas/);
-    const { code } = createPairingCode(pc.db, undefined, 'cli', second);
-    const again = await pc.app.inject({ method: 'POST', url: '/api/v1/auth/pair', payload: { pairingCode: code, deviceId: pc.deviceId, deviceName: 'Test' } });
-    expect(again.statusCode).toBe(409);
+    setAccess(pc.db, second, 'b.uno', 'clave-de-prueba');
+    expect((await signIn(pc, 'b.uno', 'clave-de-prueba', pc.deviceId)).statusCode).toBe(409);
+  });
+
+  it('entra con usuario y contraseña, bloquea tras cinco fallos y cambiarla cierra sus sesiones', async () => {
+    const pc = await setup();
+    const mate = addPerson(pc.db, 'B').id;
+    expect((await signIn(pc, 'b.uno', 'clave-de-prueba')).statusCode).toBe(401);
+    setAccess(pc.db, mate, 'b.uno', 'clave-de-prueba');
+    expect(JSON.stringify(pc.db.prepare('SELECT * FROM users').all())).not.toContain('clave-de-prueba');
+    const first = (await signIn(pc, ' B.UNO ', 'clave-de-prueba')).json().data;
+    expect(first.userId).toBe(mate);
+    const me = (token: string) => pc.app.inject({ method: 'GET', url: '/api/v1/auth/devices', headers: { authorization: `Bearer ${token}` } });
+    expect((await me(first.accessToken)).statusCode).toBe(200);
+
+    setAccess(pc.db, mate, 'b.uno', 'otra-clave-nueva');
+    expect((await me(first.accessToken)).statusCode).toBe(401);
+    expect((await pc.app.inject({ method: 'POST', url: '/api/v1/auth/refresh', payload: { refreshToken: first.refreshToken } })).statusCode).toBe(401);
+    expect((await pc.call('GET', '/auth/devices')).status).toBe(200); // el dueño sigue dentro
+    expect(() => setAccess(pc.db, String(pc.tokens.userId), 'b.uno', 'clave-de-prueba')).toThrow(/ya existe/);
+
+    // Mismo mensaje para usuario inexistente y contraseña errónea
+    const wrong = await signIn(pc, 'b.uno', 'mala');
+    expect(wrong.json().error.message).toBe((await signIn(pc, 'nadie', 'mala')).json().error.message);
+    for (let i = 0; i < 4; i++) await signIn(pc, 'b.uno', 'mala');
+    expect((await signIn(pc, 'b.uno', 'otra-clave-nueva')).statusCode).toBe(429);
+    pc.db.prepare("UPDATE login_failures SET at = '2020-01-01T00:00:00.000Z'").run();
+  });
+
+  it('el panel añade a la persona con su acceso y no la crea a medias', async () => {
+    const pc = await setup();
+    const panel = (method: string, url: string, payload?: unknown) => pc.app.inject({ method: method as 'GET', url: `/server/api/${url}`, payload: payload as never, headers: { host: 'localhost:3000', 'x-admin-key': adminKey(pc.config) } });
+    expect((await panel('POST', 'people', { name: 'Ana', username: 'ana', password: 'corta' })).statusCode).toBe(400);
+    expect((await panel('POST', 'people', { name: 'Ana', username: 'Ana', password: 'clave-de-prueba' })).statusCode).toBe(200);
+    expect((await panel('POST', 'people', { name: 'Otra', username: 'ana', password: 'clave-de-prueba' })).statusCode).toBe(409);
+    expect(listPeople(pc.db)).toHaveLength(2);
+    const { items } = (await panel('GET', 'people')).json().data;
+    expect(items[1]).toMatchObject({ name: 'Ana', username: 'ana' });
+    expect((await signIn(pc, 'ana', 'clave-de-prueba')).statusCode).toBe(200);
+    expect((await panel('PUT', `people/${items[1].id}/access`, { username: 'ana', password: 'otra-clave-nueva' })).statusCode).toBe(200);
+    expect((await signIn(pc, 'ana', 'clave-de-prueba')).statusCode).toBe(401);
   });
 
   it('marcar y desmarcar identificadores es reversible y no toca el catálogo común', () => {

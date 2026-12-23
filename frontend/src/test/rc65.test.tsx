@@ -1,5 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { AccountSignIn } from '@/components/AccountSignIn';
+import { ApiClientError, apiClient } from '@/services/apiClient';
+import { useAppStore } from '@/state/useAppStore';
+import { OnboardingScreen } from '@/screens/OnboardingScreen';
 import { ExerciseSwapSheet } from '@/components/ExerciseSwapSheet';
 import { CutPlanCard } from '@/components/CutPlanCard';
 import { FeltMuscles, SensationSheet } from '@/components/SensationSheet';
@@ -120,4 +124,43 @@ it('una sugerencia queda en cola para el PC', async () => {
   fireEvent.change(screen.getByLabelText('Tu sugerencia'), { target: { value: 'Botones más grandes' } });
   fireEvent.click(screen.getByText('Enviar'));
   await waitFor(async () => expect((await db.syncOutbox.where('entity').equals('app-feedback').toArray())[0]?.data).toMatchObject({ category: 'idea', body: 'Botones más grandes' }));
+});
+
+const INFO = { serverId: 's1', name: 'PC', version: '1.2.0', tls: null } as never;
+const NOTHING = { workouts: 0, sets: 0, reps: 0, routines: 0, activeRoutine: null, bodyMeasurements: 0, firstWorkoutAt: null, lastWorkoutAt: null, mediaAvailable: 0, mediaBytes: 0 } as never;
+
+it('inicia sesión con usuario y contraseña, y un error deja reintentar', async () => {
+  await useAppStore.getState().updateSettings({ serverUrl: 'https://pc.ejemplo.ts.net/api/v1' });
+  vi.spyOn(apiClient, 'probeServerInfo').mockResolvedValue(INFO);
+  const signIn = vi.spyOn(apiClient, 'signIn').mockRejectedValueOnce(new ApiClientError(401, 'UNAUTHORIZED', 'Usuario o contraseña incorrectos')).mockResolvedValue({} as never);
+  const done = vi.fn();
+  render(<AccountSignIn onSignedIn={done} />);
+  const button = screen.getByRole('button', { name: 'Iniciar sesión' });
+  expect(button).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Usuario'), { target: { value: ' ana ' } });
+  fireEvent.change(screen.getByLabelText('Contraseña'), { target: { value: 'clave-de-prueba' } });
+  expect(screen.getByLabelText('Contraseña')).toHaveAttribute('type', 'password');
+  fireEvent.click(button);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Usuario o contraseña incorrectos');
+  expect(done).not.toHaveBeenCalled();
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+  expect(signIn).toHaveBeenLastCalledWith(expect.objectContaining({ username: 'ana', password: 'clave-de-prueba' }));
+  expect(screen.getByLabelText('Contraseña')).toHaveValue('');
+  vi.restoreAllMocks();
+});
+
+it('en una instalación nueva, una cuenta sin historial va directa al perfil', async () => {
+  await useAppStore.getState().updateSettings({ serverUrl: 'https://pc.ejemplo.ts.net/api/v1' });
+  vi.spyOn(apiClient, 'probeServerInfo').mockResolvedValue(INFO);
+  vi.spyOn(apiClient, 'signIn').mockResolvedValue({} as never);
+  vi.spyOn(apiClient, 'getInitialSyncSummary').mockResolvedValue(NOTHING);
+  render(<OnboardingScreen onCompleted={() => {}} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Iniciar sesión' }));
+  fireEvent.change(await screen.findByLabelText('Usuario'), { target: { value: 'ana' } });
+  fireEvent.change(screen.getByLabelText('Contraseña'), { target: { value: 'clave-de-prueba' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Iniciar sesión' }));
+  expect(await screen.findByText('Confirmar perfil')).toBeInTheDocument();
+  vi.restoreAllMocks();
 });

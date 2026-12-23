@@ -14,7 +14,7 @@ import { apiClient } from '@/services/apiClient';
 import { storageService } from '@/services/storageService';
 import { syncEngine } from '@/services/syncEngine';
 import { setup } from '../../../backend/test/helpers';
-import { createPairingCode } from '../../../backend/src/modules/auth';
+import { createPairingCode, setAccess } from '../../../backend/src/modules/auth';
 import { addPerson, listFeedback, listPeople } from '../../../backend/src/modules/people';
 
 type Pc = Awaited<ReturnType<typeof setup>>;
@@ -34,8 +34,8 @@ async function startPc(): Promise<Pc> {
   await storageService.saveSettings({ serverUrl: `${url}/api/v1` });
   return pc;
 }
-async function pair(pc: Pc, personId: string | null = null) {
-  const { code } = createPairingCode(pc.db, undefined, 'cli', personId);
+async function pair(pc: Pc) {
+  const { code } = createPairingCode(pc.db);
   await apiClient.pair({ pairingCode: code, deviceId: await storageService.getDeviceId(), deviceName: 'Teléfono de prueba' });
 }
 async function sync() {
@@ -186,12 +186,12 @@ describe('Otra persona en el mismo servidor', () => {
       .map((t) => Number(pc.db.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ? AND deleted_at IS NULL`).get(user)!.n));
     const before = count(owner);
 
-    const mate = addPerson(pc.db, 'Compañero').id;
+    setAccess(pc.db, addPerson(pc.db, 'Compañero').id, 'companero', 'clave-de-prueba');
     const url = (await storageService.getSettings()).serverUrl;
     const newPhone = async () => {
       await cleanPhone();
       await storageService.saveSettings({ serverUrl: url });
-      await pair(pc, mate);
+      await apiClient.signIn({ username: 'companero', password: 'clave-de-prueba', deviceId: await storageService.getDeviceId(), deviceName: 'Otro', platform: 'android' });
       expect((await sync()).message).toMatch(/^Sincronizado \(/);
     };
     await newPhone();

@@ -96,6 +96,30 @@ paths:
         '201': { description: Vinculado, content: { application/json: { schema: { $ref: '#/components/schemas/AuthTokensEnvelope' } } } }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
+  /auth/sign-in:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Entrar con usuario y contraseña (creados en el panel); registra el teléfono
+      description: Cinco fallos seguidos bloquean ese usuario 15 minutos (429).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, deviceId, deviceName]
+              properties:
+                username: { type: string }
+                password: { type: string }
+                deviceId: { type: string, format: uuid }
+                deviceName: { type: string }
+                platform: { type: string }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuthTokensEnvelope' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
   /auth/login:
     post:
       tags: [Auth]

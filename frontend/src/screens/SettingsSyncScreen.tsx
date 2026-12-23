@@ -21,6 +21,7 @@ import { Card } from '@/design-system/Card';
 import { Input } from '@/design-system/Input';
 import { QrScannerModal } from '@/components/QrScannerModal';
 import { SyncBadge } from '@/components/SyncBadge';
+import { AccountSignIn } from '@/components/AccountSignIn';
 import { useConfirm } from '@/components/useConfirm';
 import { db } from '@/persistence/db';
 import { apiClient, ApiClientError } from '@/services/apiClient';
@@ -339,7 +340,16 @@ export const SettingsSyncScreen: React.FC = () => {
       });
       setPendingConfirm(null);
       setPairingCode('');
+      await previewCombination();
+    } catch (err) {
+      showToast(err instanceof ApiClientError ? err.message : 'Error al vincular.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
+  /** Ya autenticado (código o contraseña): muestra qué se va a combinar antes de sincronizar. */
+  const previewCombination = async () => {
       // Consultar resumen real del PC y del teléfono ANTES de combinar
       const [localWorkouts, localSets, localMeasurements, pendingOutbox, confs] = await Promise.all([
         db.workouts.filter((w) => !w.deletedAt && w.status === 'finished').count(),
@@ -379,11 +389,6 @@ export const SettingsSyncScreen: React.FC = () => {
       setPaired(true);
       await syncEngine.refreshState();
       showToast('PC autenticado. Revisa la combinación antes de sincronizar.', 'success');
-    } catch (err) {
-      showToast(err instanceof ApiClientError ? err.message : 'Error al vincular.', 'error');
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleManualSync = async () => {
@@ -482,6 +487,18 @@ export const SettingsSyncScreen: React.FC = () => {
         </div>
         <SyncBadge />
       </header>
+
+      {(!paired || connStatus === 'auth_expired' || connStatus === 'auth_error') && (
+        <Card hero padding="lg" className="space-y-3">
+          <h2 className="font-display text-[20px] font-bold text-[var(--tg-text)]">{paired ? 'Tu sesión se cerró' : 'Iniciar sesión'}</h2>
+          <p className="text-[12.5px] text-[var(--tg-text-secondary)] leading-relaxed">
+            {paired
+              ? 'Entra otra vez con tu usuario y contraseña. Lo que registraste sigue guardado en el teléfono. Si te vinculaste con QR, desvincula y escanea uno nuevo.'
+              : 'Entra con el usuario y la contraseña que te dieron.'}
+          </p>
+          <AccountSignIn onSignedIn={async () => { await previewCombination(); await loadLocalAndRemoteStatus(true); }} />
+        </Card>
+      )}
 
       {/* ==================== VISTA 1: MI SERVIDOR (VINCULADO) ==================== */}
       {paired ? (
@@ -621,7 +638,7 @@ export const SettingsSyncScreen: React.FC = () => {
                   title: '¿Desvincular este teléfono?',
                   description:
                     (pendingSyncCount > 0 ? `Hay ${pendingSyncCount} cambios sin enviar al PC. ` : '') +
-                    'Tus datos se quedan en el teléfono, pero dejarán de copiarse en el PC hasta que vuelvas a vincularlo con un código nuevo.',
+                    'Tus datos se quedan en el teléfono, pero dejarán de copiarse en el PC hasta que vuelvas a iniciar sesión o a vincularlo con un código nuevo.',
                   confirmLabel: 'Desvincular',
                   onConfirm: handleDisconnect,
                 })
@@ -638,7 +655,7 @@ export const SettingsSyncScreen: React.FC = () => {
             <div className="space-y-1.5">
               <Badge tone="accent">
                 <Laptop className="h-3 w-3" />
-                Vinculación directa con tu computador
+                Sólo si el servidor es tuyo
               </Badge>
               <h2 className="font-display text-[22px] font-bold text-[var(--tg-text)] leading-tight">
                 Conecta tu Android a TRUE Gym en tu PC

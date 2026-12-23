@@ -6,6 +6,7 @@ import { type DB, all, get } from '../db/database.js';
 import { entityFor } from '../db/entities.js';
 import { normalizeText, nowIso, uuid } from '../lib/util.js';
 import type { Ctx } from '../db/repository.js';
+import { isSharedCatalogId } from '../modules/people.js';
 
 export interface InitialRecord { entity: string; id: string; version?: number; updatedAt?: string; deletedAt?: string | null; naturalKey?: Record<string, unknown> }
 export interface PlanItem { entity: string; localId: string; classification: 'same' | 'pc_newer' | 'phone_newer' | 'conflict' | 'duplicate' | 'phone_only' | 'incompatible'; action: 'none' | 'pull' | 'push' | 'resolve' | 'remap' | 'skip'; serverId: string | null; serverVersion: number | null; reason: string }
@@ -91,7 +92,7 @@ export function buildInitialPlan(ctx: Ctx, body: { deviceId: string; lastSyncAt?
     if (row) {
       seenServerIds.add(String(row.id));
       const sv = Number(row.version);
-      if (row.user_id == null) {
+      if (row.user_id == null || (String(row.user_id) !== userId && isSharedCatalogId(rec.id))) {
         items.push({ entity: rec.entity, localId: rec.id, classification: 'same', action: 'none', serverId: String(row.id), serverVersion: sv, reason: 'Registro del catálogo global (sólo lectura)' });
         continue;
       }

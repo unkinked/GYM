@@ -5,6 +5,7 @@ import { Badge } from '@/design-system/Badge';
 import { BottomSheet } from '@/design-system/BottomSheet';
 import { Button } from '@/design-system/Button';
 import { Card } from '@/design-system/Card';
+import { ConfirmDialog } from '@/design-system/ConfirmDialog';
 import { Input } from '@/design-system/Input';
 import { ExerciseMediaPlayer } from '@/components/exercise-media/ExerciseMediaPlayer';
 import { catalogRepo } from '@/repositories/catalogRepo';
@@ -17,7 +18,7 @@ interface ExerciseSwapSheetProps {
   onClose: () => void;
   exerciseId: string;
   exerciseName: string;
-  onSelectSubstitute: (newExercise: Exercise, reasonLabel: string) => void;
+  onSelectSubstitute: (newExercise: Exercise, note: string) => void;
   onStopForDiscomfort: (discomfortNote: string) => void;
 }
 
@@ -30,6 +31,9 @@ const REASONS: Array<{ id: SubstitutionReason; label: string }> = [
   { id: 'try_new', label: 'Quiero probar algo nuevo' },
 ];
 
+const FOCUS = ['Masa muscular', 'Adelgazar', 'Fuerza', 'Técnica', 'Salud y movilidad'];
+const area = 'w-full rounded-[13px] bg-[var(--tg-surface)] border border-[var(--tg-border)] px-3.5 py-2.5 text-[15px] text-[var(--tg-text)]';
+
 export const ExerciseSwapSheet: React.FC<ExerciseSwapSheetProps> = ({
   open,
   onClose,
@@ -40,6 +44,12 @@ export const ExerciseSwapSheet: React.FC<ExerciseSwapSheetProps> = ({
 }) => {
   const [reason, setReason] = useState<SubstitutionReason | null>(null);
   const [safetyStop, setSafetyStop] = useState(false);
+  const [feeling, setFeeling] = useState('');
+  const [why, setWhy] = useState('');
+  const [focus, setFocus] = useState<string | null>(null);
+  const [explained, setExplained] = useState(false);
+  const [chosen, setChosen] = useState<Exercise | null>(null);
+  const complete = feeling.trim().length >= 3 && why.trim().length >= 3 && Boolean(focus);
   const [message, setMessage] = useState('');
   const [options, setOptions] = useState<
     Array<{ exercise: Exercise; compatibility: string; notes: string }>
@@ -89,6 +99,11 @@ export const ExerciseSwapSheet: React.FC<ExerciseSwapSheetProps> = ({
   const resetAndClose = () => {
     setReason(null);
     setSafetyStop(false);
+    setFeeling('');
+    setWhy('');
+    setFocus(null);
+    setExplained(false);
+    setChosen(null);
     setOptions([]);
     setDiscomfortArea('');
     setDiscomfortDetail('');
@@ -106,7 +121,12 @@ export const ExerciseSwapSheet: React.FC<ExerciseSwapSheetProps> = ({
     >
       {!reason ? (
         <div className="space-y-2.5">
-          <p className="text-[13px] text-[#98A2B3] mb-1">¿Por qué deseas cambiar este ejercicio hoy?</p>
+          <Card className="border-[#FFAD42]/40 bg-[#FFAD42]/10">
+            <p className="text-[13px] leading-relaxed text-[var(--tg-text)]">
+              Mejor mantén tus ejercicios varias semanas: si los cambias a menudo, no podrás comparar pesos ni saber si progresas.
+            </p>
+          </Card>
+          <p className="text-[13px] text-[#98A2B3] mb-1">Si aun así quieres cambiarlo hoy, ¿cuál es el motivo?</p>
           {REASONS.map((r) => (
             <button
               key={r.id}
@@ -159,16 +179,43 @@ export const ExerciseSwapSheet: React.FC<ExerciseSwapSheetProps> = ({
             </Button>
           </div>
         </div>
+      ) : !explained ? (
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (complete) setExplained(true); }}>
+          <label className="block space-y-1.5 text-[13px] font-semibold text-[var(--tg-text)]">
+            <span>¿Qué sientes al hacerlo?</span>
+            <textarea rows={2} maxLength={400} value={feeling} onChange={(e) => setFeeling(e.target.value)} placeholder="Ej. No siento el pecho, sólo el hombro" className={area} />
+          </label>
+          <label className="block space-y-1.5 text-[13px] font-semibold text-[var(--tg-text)]">
+            <span>¿Por qué lo vas a cambiar?</span>
+            <textarea rows={2} maxLength={400} value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Ej. La máquina está ocupada" className={area} />
+          </label>
+          <div className="space-y-1.5" role="group" aria-label="¿En qué te quieres enfocar?">
+            <p className="text-[13px] font-semibold text-[var(--tg-text)]">¿En qué te quieres enfocar?</p>
+            <div className="flex flex-wrap gap-2">
+              {FOCUS.map((f) => (
+                <button key={f} type="button" aria-pressed={focus === f} onClick={() => setFocus(f)}
+                  className="min-h-10 rounded-full border border-[var(--tg-border)] px-3.5 text-[13px] font-semibold text-[var(--tg-text)] cursor-pointer aria-pressed:bg-[var(--tg-accent)] aria-pressed:text-[var(--tg-accent-ink)]">
+                  {f}
+                </button>
+              ))}
+            </div>
+          </div>
+          {!complete && <p className="text-[12px] text-[var(--tg-text-secondary)]">Completa las tres respuestas para ver las alternativas.</p>}
+          <div className="flex gap-2">
+            <Button type="button" variant="secondary" fullWidth onClick={() => setReason(null)}>Volver</Button>
+            <Button type="submit" fullWidth disabled={!complete}>Ver alternativas</Button>
+          </div>
+        </form>
       ) : (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <p className="text-[13px] text-[#98A2B3]">{message}</p>
             <button
               type="button"
-              onClick={() => setReason(null)}
+              onClick={() => setExplained(false)}
               className="text-[12px] font-bold text-[#C2FF47] cursor-pointer"
             >
-              Otro motivo
+              Cambiar respuestas
             </button>
           </div>
           {options.length === 0 ? (
@@ -207,11 +254,7 @@ export const ExerciseSwapSheet: React.FC<ExerciseSwapSheetProps> = ({
                 >
                   <button
                     type="button"
-                    onClick={() => {
-                      const label = REASONS.find((r) => r.id === reason)?.label ?? '';
-                      onSelectSubstitute(opt.exercise, label);
-                      resetAndClose();
-                    }}
+                    onClick={() => setChosen(opt.exercise)}
                     className="flex-1 min-w-0 text-left cursor-pointer"
                   >
                     <div className="flex items-center gap-2">
@@ -234,11 +277,7 @@ export const ExerciseSwapSheet: React.FC<ExerciseSwapSheetProps> = ({
                     <button
                       type="button"
                       aria-label={`Elegir ${opt.exercise.name}`}
-                      onClick={() => {
-                        const label = REASONS.find((r) => r.id === reason)?.label ?? '';
-                        onSelectSubstitute(opt.exercise, label);
-                        resetAndClose();
-                      }}
+                      onClick={() => setChosen(opt.exercise)}
                       className="h-8 w-8 rounded-[9px] bg-[var(--tg-accent)] text-[var(--tg-accent-ink)] flex items-center justify-center cursor-pointer"
                     >
                       <Check className="h-4 w-4 stroke-[2.8]" />
@@ -250,6 +289,19 @@ export const ExerciseSwapSheet: React.FC<ExerciseSwapSheetProps> = ({
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(chosen)}
+        title="¿Confirmas el cambio?"
+        description={`Harás ${chosen?.name ?? ''} en lugar de ${exerciseName}, sólo en este entrenamiento. Tu rutina no cambia.`}
+        confirmLabel="Sí, cambiar"
+        cancelLabel="No cambiar"
+        onCancel={() => setChosen(null)}
+        onConfirm={() => {
+          const label = REASONS.find((r) => r.id === reason)?.label ?? '';
+          onSelectSubstitute(chosen!, `Cambio de ${exerciseName} a ${chosen!.name}. Motivo: ${label}. Siente: ${feeling.trim()}. Por qué: ${why.trim()}. Enfoque: ${focus}.`);
+          resetAndClose();
+        }}
+      />
     </BottomSheet>
   );
 };

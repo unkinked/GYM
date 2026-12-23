@@ -352,6 +352,27 @@ export const ENTITIES: EntitySpec[] = [
     },
     filterable: ['exerciseId', 'routineExerciseId'],
   },
+  // ------------------------------------------------------------- RC6.5
+  {
+    resource: 'sensation-reports', table: 'sensation_reports',
+    fields: {
+      workoutId: req('text', uuidS), workoutExerciseId: req('text', uuidS), workoutSetId: t('text', uuidS), exerciseId: req('text', uuidS),
+      recordedAt: req('text', isoDT), setNumber: t('int', z.number().int().min(0).max(100)), quickAnswer: t('text', z.string().max(100)),
+      zones: nn('json', [], z.array(z.object({
+        region: z.string().min(1).max(60), side: z.string().max(20), sensation: z.string().max(40), intensity: z.number().min(0).max(10),
+      })).max(40)),
+      machineId: t('text', uuidS), weightValue: t('real', nonNeg), weightUnit: t('text', unit), reps: t('int', z.number().int().min(0).max(1000)),
+      weightEntryMode: t('text', z.string().max(20)), rir: t('real', z.number().min(0).max(10)), notes: t('text', z.string().max(1000)),
+    },
+    filterable: ['workoutId', 'exerciseId'],
+  },
+  {
+    resource: 'app-feedback', table: 'app_feedback',
+    fields: {
+      category: req('text', z.enum(['idea', 'problema'])), body: req('text', z.string().min(1).max(2000)), sentAt: req('text', isoDT),
+      appVersion: t('text', z.string().max(40)),
+    },
+  },
 ];
 
 export const ENTITY_BY_RESOURCE = new Map<string, EntitySpec>(ENTITIES.map((e) => [e.resource, e]));

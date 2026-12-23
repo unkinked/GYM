@@ -11,6 +11,7 @@ import { ok, parse } from '../lib/http.js';
 import * as coach from '../domain/coach.js';
 import { progressionPrefs } from '../domain/r1-common.js';
 import { explainRequestSchema, type CoachAi } from '../modules/coach-ai.js';
+import { chatContext, chatRequestSchema, loadRequestSchema } from '../modules/coach-talk.js';
 
 const uuid = z.string().uuid();
 const unit = z.enum(['kg', 'lb']);
@@ -59,9 +60,17 @@ export function registerCoachApi(api: FastifyInstance, ai: CoachAi, ctxOf: (req:
 
   api.get('/coach/ai/status', async (req) => ok(ai.status(ctxOf(req).userId)));
   api.put('/coach/ai/consent', async (req) => {
-    const b = parse(z.object({ consent: z.boolean() }).strict(), req.body);
-    ai.setConsent(ctxOf(req).userId, b.consent);
+    const b = parse(z.object({ consent: z.boolean(), training: z.boolean().optional() }).strict(), req.body);
+    ai.setConsent(ctxOf(req).userId, b.consent, b.training);
     return ok(ai.status(ctxOf(req).userId));
+  });
+  api.post('/coach/ai/load', async (req) => {
+    const b = parse(loadRequestSchema, req.body);
+    return ok(await ai.recommendLoad(ctxOf(req).userId, b.exercise, b.input));
+  });
+  api.post('/coach/ai/chat', async (req) => {
+    const ctx = ctxOf(req);
+    return ok(await ai.chat(ctx.userId, parse(chatRequestSchema, req.body), () => chatContext(ctx)));
   });
   api.post('/coach/ai/explain', async (req) => {
     const ctx = ctxOf(req);

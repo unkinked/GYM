@@ -56,15 +56,44 @@
         ['Espacio usado', fmtBytes(s.media.totalBytes)], ['Espacio libre', fmtBytes(s.media.diskFreeBytes)],
         ['Cobertura de la rutina', `${s.media.coverage.withVideo} / ${s.media.coverage.exercises} ejercicios con animación del avatar`],
       ]);
-      await Promise.all([loadDevices(), loadMedia(), loadEvents()]);
+      await loadPeople();
+      await Promise.all([loadDevices(), loadFeedback(), loadMedia(), loadEvents()]);
     } catch (e) {
       if (String(e.message) !== 'No autorizado') { $('state').textContent = 'sin respuesta'; $('state').className = 'pill bad'; }
     }
   }
 
+  let people = [];
+  const nameOf = (id) => people.find((p) => p.id === id)?.name ?? '—';
+  async function loadPeople() {
+    const r = await api('people');
+    people = r.items;
+    $('people').innerHTML = people.length ? people.map((p) => `<tr><td><b>${esc(p.name)}</b><br><span class="muted">${p.phones} teléfono(s)</span></td><td>${p.workouts}</td><td>${p.recent.map((w) => `${esc(w.title)} <span class="muted">· ${fmtDate(w.startedAt)} · ${w.sets} series</span>`).join('<br>') || '<span class="muted">Aún no entrena con la app</span>'}</td><td>${fmtDate(p.lastSyncAt)}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">Vincula primero tu teléfono.</td></tr>';
+    const full = people.length >= r.max;
+    $('addPersonRow').hidden = full || !people.length;
+    $('peopleMsg').textContent = full ? `Máximo de ${r.max} personas alcanzado.` : '';
+    const selected = $('pairPerson').value;
+    $('pairPerson').innerHTML = people.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('') || '<option value="">Tú</option>';
+    if (people.some((p) => p.id === selected)) $('pairPerson').value = selected;
+  }
+  $('addPersonBtn').onclick = async () => {
+    const name = $('personName').value.trim();
+    if (!name) return $('personName').focus();
+    try {
+      const r = await api('people', { method: 'POST', body: JSON.stringify({ name }) });
+      $('personName').value = '';
+      await loadPeople();
+      $('pairPerson').value = r.id;
+      $('peopleMsg').textContent = `${name} añadido. Ahora genera su QR en «Vincular teléfono».`;
+    } catch (e) { $('peopleMsg').textContent = e.message; }
+  };
+  async function loadFeedback() {
+    const d = await api('feedback');
+    $('feedback').innerHTML = d.length ? d.map((f) => `<tr><td>${fmtDate(f.sentAt)}</td><td>${esc(f.person)}</td><td>${f.category === 'problema' ? '<span class="warn">Problema</span>' : 'Idea'}</td><td style="white-space:pre-wrap">${esc(f.body)}</td></tr>`).join('') : '<tr><td colspan="4" class="muted">Todavía no hay sugerencias.</td></tr>';
+  }
   async function loadDevices() {
     const d = await api('devices');
-    $('devices').innerHTML = d.length ? d.map((x) => `<tr><td>${esc(x.name)}<br><span class="muted">${esc(x.platform)} · ${x.revokedAt ? '<span class="err">revocado</span>' : 'activo'}</span></td><td>${fmtDate(x.lastPushAt || x.lastPullAt || x.lastSeenAt)}</td><td>${x.revokedAt ? '' : `<button class="danger" data-revoke="${esc(x.id)}">Revocar</button>`}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">Ningún dispositivo vinculado todavía.</td></tr>';
+    $('devices').innerHTML = d.length ? d.map((x) => `<tr><td>${esc(x.name)}<br><span class="muted">${esc(nameOf(x.personId))} · ${esc(x.platform)} · ${x.revokedAt ? '<span class="err">revocado</span>' : 'activo'}</span></td><td>${fmtDate(x.lastPushAt || x.lastPullAt || x.lastSeenAt)}</td><td>${x.revokedAt ? '' : `<button class="danger" data-revoke="${esc(x.id)}">Revocar</button>`}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">Ningún dispositivo vinculado todavía.</td></tr>';
     for (const btn of document.querySelectorAll('[data-revoke]')) btn.onclick = async () => { if (!confirm('¿Revocar este dispositivo? Tendrá que vincularse de nuevo.')) return; await api(`devices/${btn.dataset.revoke}/revoke`, { method: 'POST', body: '{}' }); refresh(); };
   }
   async function loadMedia() {
@@ -104,7 +133,7 @@
   let pairTimer = null;
   async function startPair(method) {
     clearInterval(pairTimer);
-    const r = await api('pairing', { method: 'POST', body: JSON.stringify({ method }) });
+    const r = await api('pairing', { method: 'POST', body: JSON.stringify({ method, ...($('pairPerson').value ? { personId: $('pairPerson').value } : {}) }) });
     $('qrBox').style.display = 'flex';
     $('qr').style.display = method === 'manual' ? 'none' : 'block';
     $('qr').innerHTML = r.qrSvg;
@@ -128,7 +157,8 @@
   }
   $('pairBtn').onclick = () => startPair('qr').catch((e) => alert(e.message));
   $('remotePairBtn').onclick = () => {
-    if (confirm('¿Autorizar un único teléfono por internet durante dos minutos? Mantén el QR privado.')) {
+    const person = nameOf($('pairPerson').value);
+    if (confirm(`¿Autorizar durante dos minutos un teléfono por internet para «${person === '—' ? 'Tú' : person}»? Quien lo escanee verá los datos de esa persona. Mantén el QR privado.`)) {
       startPair('remote').catch((e) => alert(e.message));
     }
   };

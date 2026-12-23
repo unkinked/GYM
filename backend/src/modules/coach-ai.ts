@@ -4,7 +4,9 @@
  * Garantías:
  *  - Desactivado por defecto (COACH_AI_ENABLED=false). Requiere además GROQ_API_KEY en el entorno del servidor
  *    y el consentimiento explícito del usuario (PUT /coach/ai/consent). La clave nunca sale del servidor.
- *  - Lo único que se envía: tipo de sugerencia, resultado, CÓDIGOS de regla (con su significado fijo),
+ *  - Con el permiso `training` (aparte y revocable) se envían además pesos, series y datos del perfil para
+ *    recomendar la próxima serie y responder preguntas abiertas (ver coach-talk.ts). Sin él, nada de eso sale.
+ *  - Lo único que se envía al explicar reglas: tipo de sugerencia, resultado, CÓDIGOS de regla (con su significado fijo),
  *    incertidumbre y las preferencias permitidas (clave, rango y valor actual). Nunca historial, pesos,
  *    identificadores, notas, molestias, medidas ni datos de recuperación.
  *  - La respuesta se valida estrictamente (JSON, esquema, claves permitidas, rangos, sin enlaces ni cargas).
@@ -17,7 +19,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { COACH_CODE_TEXT, localExplanation, type CoachCode } from '../../../shared/logic/progression.js';
+import { planLoad, type AdvisorInput, type LoadAdvice } from '../../../shared/logic/load-advisor.js';
 import { recordEvent } from './events.js';
+import { CHAT_PROMPT, LOAD_PROMPT, chatMessage, chatSchema, loadMessage, loadSchema, mentionsUnknownWeight, readChat, readLoad, type ChatRequest } from './coach-talk.js';
 import { progressionPrefsSchema } from '../db/entities.js';
 import type { ProgressionPreferences } from '../../../shared/types.js';
 
@@ -155,23 +159,24 @@ const SYSTEM_PROMPT = [
 ].join('\n');
 
 export class CoachAi {
-  private consents = new Map<string, { consent: boolean; at: string }>();
+  private consents = new Map<string, { consent: boolean; training?: boolean; at: string }>();
   private calls = new Map<string, number[]>();
   private cache = new Map<string, { at: number; result: ExplainResult }>();
   private cooldownUntil = 0;
   constructor(private o: CoachAiOptions) {
     if (o.consentFile && existsSync(o.consentFile)) {
       try {
-        const j = JSON.parse(readFileSync(o.consentFile, 'utf8')) as { users?: Record<string, { consent: boolean; at: string }> };
+        const j = JSON.parse(readFileSync(o.consentFile, 'utf8')) as { users?: Record<string, { consent: boolean; training?: boolean; at: string }> };
         for (const [k, v] of Object.entries(j.users ?? {})) if (typeof v?.consent === 'boolean') this.consents.set(k, v);
       } catch { /* fichero dañado: se trata como sin consentimiento */ }
     }
   }
   private now() { return (this.o.now ?? Date.now)(); }
 
-  consentOf(userId: string) { return this.consents.get(userId) ?? { consent: false, at: null }; }
-  setConsent(userId: string, consent: boolean) {
-    const v = { consent, at: new Date(this.now()).toISOString() };
+  consentOf(userId: string) { return this.consents.get(userId) ?? { consent: false, training: false, at: null }; }
+  /** `training` autoriza además a enviar pesos, series y datos del perfil. Un permiso antiguo no lo incluye. */
+  setConsent(userId: string, consent: boolean, training = false) {
+    const v = { consent, training: consent && training, at: new Date(this.now()).toISOString() };
     this.consents.set(userId, v);
     if (this.o.consentFile) {
       mkdirSync(dirname(resolve(this.o.consentFile)), { recursive: true });
@@ -192,13 +197,14 @@ export class CoachAi {
     const c = this.consentOf(userId);
     const u = this.used(userId);
     return {
-      enabled: this.o.enabled, configured: Boolean(this.o.provider), consent: c.consent, consentAt: c.at,
+      enabled: this.o.enabled, configured: Boolean(this.o.provider), consent: c.consent, training: Boolean(c.training), consentAt: c.at,
       available: this.o.enabled && Boolean(this.o.provider) && c.consent,
       provider: this.o.provider?.name ?? null, model: this.o.provider ? this.o.model : null,
       limits: { perMinute: this.o.perMinute, perDay: this.o.perDay, usedToday: u.today, timeoutMs: this.o.timeoutMs },
       cooldownUntil: this.cooldownUntil > this.now() ? new Date(this.cooldownUntil).toISOString() : null,
-      sends: ['tipo de sugerencia', 'resultado', 'códigos de regla', 'incertidumbre', 'preferencias permitidas (clave, rango, valor actual)'],
-      neverSends: ['historial', 'pesos', 'identificadores', 'notas', 'molestias', 'medidas', 'recuperación'],
+      sends: ['tipo de sugerencia', 'resultado', 'códigos de regla', 'incertidumbre', 'preferencias permitidas (clave, rango, valor actual)',
+        ...(c.training ? ['ejercicios, pesos, repeticiones y esfuerzo', 'fatiga del día', 'peso corporal, grasa, altura, sexo, objetivo y etapa', 'lo que escribes al entrenador'] : [])],
+      neverSends: c.training ? ['nombre', 'identificadores', 'notas', 'molestias', 'fotos', 'fecha de nacimiento'] : ['historial', 'pesos', 'identificadores', 'notas', 'molestias', 'medidas', 'recuperación'],
     };
   }
 
@@ -248,35 +254,70 @@ export class CoachAi {
     const key = `${userId}:${createHash('sha256').update(user).digest('hex')}`;
     const hit = this.cache.get(key);
     if (hit && this.now() - hit.at < 10 * 60_000) return { ...hit.result, cached: true };
-    if (this.now() < this.cooldownUntil) return fallback('quota');
-    const u = this.used(userId);
-    if (u.lastMinute >= this.o.perMinute || u.today >= this.o.perDay) return fallback('rate_limited');
-    this.calls.get(userId)!.push(this.now());
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), this.o.timeoutMs);
-    let raw: string;
-    try {
-      raw = await Promise.race([
-        this.o.provider.complete({ system: SYSTEM_PROMPT, user, maxTokens: 400, signal: ac.signal, schema: responseJsonSchema(req.allowedChanges ?? []) }),
-        new Promise<never>((_, rej) => ac.signal.addEventListener('abort', () => rej(Object.assign(new Error('timeout'), { name: 'AbortError' })), { once: true })),
-      ]);
-    } catch (e) {
-      if (e instanceof CoachProviderError && e.kind === 'quota') {
-        this.cooldownUntil = this.now() + Math.min(3600, e.retryAfterSeconds ?? 60) * 1000;
-        return fallback('quota');
-      }
-      const reason: FallbackReason = (e as Error).name === 'AbortError' ? 'timeout'
-        : e instanceof CoachProviderError && e.kind !== 'http' && e.kind !== 'quota' ? e.kind : 'provider_error';
-      recordEvent({ level: 'warn', surface: 'local', message: `Groq no respondió (${reason}); se usó la explicación local` });
-      return fallback(reason);
-    } finally {
-      clearTimeout(timer);
-    }
-    const v = this.validate(raw, req, prefs);
+    const asked = await this.ask(userId, { system: SYSTEM_PROMPT, user, maxTokens: 400, schema: responseJsonSchema(req.allowedChanges ?? []) });
+    if ('reason' in asked) return fallback(asked.reason);
+    const v = this.validate(asked.raw, req, prefs);
     if (!v) return fallback('invalid_response');
     const result: ExplainResult = { source: 'ai', provider: this.o.provider.name, ...v, localExplanation: local, requiresConfirmation: true, fallbackReason: null, cached: false };
     this.cache.set(key, { at: this.now(), result });
     return result;
+  }
+
+  private blocked(userId: string): FallbackReason | null {
+    if (!this.o.enabled) return 'disabled';
+    if (!this.o.provider) return 'no_key';
+    return this.consentOf(userId).training ? null : 'no_consent';
+  }
+
+  /** Peso de la próxima serie: Groq elige entre las opciones calculadas; si no puede, vale la regla local. */
+  async recommendLoad(userId: string, exercise: string, input: AdvisorInput): Promise<{ source: 'ai' | 'local'; advice: LoadAdvice | null; fallbackReason: FallbackReason | null }> {
+    const plan = planLoad(input);
+    if (!plan) return { source: 'local', advice: null, fallbackReason: null };
+    const local = (fallbackReason: FallbackReason) => ({ source: 'local' as const, advice: plan.advice, fallbackReason });
+    const no = this.blocked(userId);
+    if (no) return local(no);
+    const r = await this.ask(userId, { system: LOAD_PROMPT, user: loadMessage(exercise, input, plan), maxTokens: 300, schema: loadSchema(plan) });
+    if ('reason' in r) return local(r.reason);
+    const advice = readLoad(r.raw, plan);
+    if (!advice || mentionsUnknownWeight(advice.reason, input, plan)) return local('invalid_response');
+    return { source: 'ai', advice, fallbackReason: null };
+  }
+
+  /** Pregunta abierta. `context` sólo se calcula si se va a enviar. */
+  async chat(userId: string, req: ChatRequest, context: () => Record<string, unknown>): Promise<{ answer: string | null; fallbackReason: FallbackReason | null }> {
+    const no = this.blocked(userId);
+    if (no) return { answer: null, fallbackReason: no };
+    const r = await this.ask(userId, { system: CHAT_PROMPT, user: chatMessage(context(), req), maxTokens: 900, schema: chatSchema });
+    if ('reason' in r) return { answer: null, fallbackReason: r.reason };
+    const answer = readChat(r.raw);
+    return { answer, fallbackReason: answer ? null : 'invalid_response' };
+  }
+
+  private async ask(userId: string, msg: { system: string; user: string; maxTokens: number; schema: Record<string, unknown> }): Promise<{ raw: string } | { reason: FallbackReason }> {
+    if (this.now() < this.cooldownUntil) return { reason: 'quota' };
+    const u = this.used(userId);
+    if (u.lastMinute >= this.o.perMinute || u.today >= this.o.perDay) return { reason: 'rate_limited' };
+    this.calls.get(userId)!.push(this.now());
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), this.o.timeoutMs);
+    try {
+      const raw = await Promise.race([
+        this.o.provider!.complete({ ...msg, signal: ac.signal }),
+        new Promise<never>((_, rej) => ac.signal.addEventListener('abort', () => rej(Object.assign(new Error('timeout'), { name: 'AbortError' })), { once: true })),
+      ]);
+      return { raw };
+    } catch (e) {
+      if (e instanceof CoachProviderError && e.kind === 'quota') {
+        this.cooldownUntil = this.now() + Math.min(3600, e.retryAfterSeconds ?? 60) * 1000;
+        return { reason: 'quota' };
+      }
+      const reason: FallbackReason = (e as Error).name === 'AbortError' ? 'timeout'
+        : e instanceof CoachProviderError && e.kind !== 'http' && e.kind !== 'quota' ? e.kind : 'provider_error';
+      recordEvent({ level: 'warn', surface: 'local', message: `Groq no respondió (${reason}); se usó la respuesta local` });
+      return { reason };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 

@@ -3,7 +3,6 @@ import {
   Activity,
   Award,
   Building2,
-  Calendar,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -41,13 +40,13 @@ import {
 import { BottomSheet } from '@/design-system/BottomSheet';
 import { SyncBadge } from '@/components/SyncBadge';
 import { useAppStore } from '@/state/useAppStore';
+import { cutGoal, phaseOn } from '@/utils/trainingPhase';
 import { useWorkoutStore } from '@/state/useWorkoutStore';
 import { catalogRepo } from '@/repositories/catalogRepo';
 import { profileRepo } from '@/repositories/profileRepo';
 import { routineRepo, type RoutineFull } from '@/repositories/routineRepo';
 import { workoutRepo } from '@/repositories/workoutRepo';
 import {
-  daysUntil,
   formatDurationSeconds,
   formatLongDateEs,
   formatShortDateEs,
@@ -206,10 +205,8 @@ export const HomeScreen: React.FC = () => {
   const weightTrend =
     latestWeight !== null && prevWeight !== null ? Number((latestWeight - prevWeight).toFixed(2)) : null;
 
-  const activePhase = phases.find(
-    (p) => p.startDate <= todayIso && (!p.endDate || p.endDate >= todayIso),
-  );
-  const upcomingCut = phases.find((p) => p.type === 'definicion' && p.startDate > todayIso);
+  const activePhase = phaseOn(phases, todayIso);
+  const goal = cutGoal(activePhase, latestWeight);
 
   const handleLaunchWorkout = () => {
     if (activeWorkout) {
@@ -255,23 +252,14 @@ export const HomeScreen: React.FC = () => {
         <SyncBadge onClick={() => pushSubView({ type: 'sync-settings' })} />
       </header>
 
-      {/* Etapa y cuenta regresiva (envoltura limpia sin recortar etiquetas) */}
-      {(activePhase || upcomingCut) && (
+      {/* Etapa y peso para empezar definición (envoltura limpia sin recortar etiquetas) */}
+      {activePhase && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {activePhase && (
-            <Badge tone="accent" className="py-1">
-              <Flame className="h-3 w-3 shrink-0" />
-              <span>{activePhase.name}</span>
-            </Badge>
-          )}
-          {upcomingCut && (
-            <Badge tone="info" className="py-1">
-              <Calendar className="h-3 w-3 shrink-0" />
-              <span>
-                {upcomingCut.name} · {Math.max(0, daysUntil(upcomingCut.startDate))}d
-              </span>
-            </Badge>
-          )}
+          <Badge tone="accent" className="py-1">
+            <Flame className="h-3 w-3 shrink-0" />
+            <span>{activePhase.name}</span>
+          </Badge>
+          {goal && <Badge tone="info" className="py-1"><span>{goal.text}</span></Badge>}
         </div>
       )}
 

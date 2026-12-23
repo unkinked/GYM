@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WeightPickerSheet } from '@/components/WeightPickerSheet';
-import { CoachAI } from '@/components/TrueCoach';
+import { CoachChat } from '@/components/CoachChat';
 import { SetNumberInput } from '@/components/SetNumberInput';
 import { db } from '@/persistence/db';
 import { ensureSeededDatabase, SEED_IDS } from '@/persistence/seedData';
@@ -187,13 +187,13 @@ describe('Registro de series', () => {
 
 describe('Mensajes que se entienden', () => {
   it('la app dice por qué Groq no respondió', async () => {
-    vi.spyOn(apiClient, 'coachStatus').mockResolvedValue({ enabled: true, configured: true, available: true, consent: true });
-    vi.spyOn(apiClient, 'explainCoach').mockResolvedValue({ source: 'local', explanation: 'Texto local', fallbackReason: 'invalid_key' });
+    vi.spyOn(apiClient, 'coachStatus').mockResolvedValue({ enabled: true, configured: true, available: true, consent: true, training: true });
+    vi.spyOn(apiClient, 'askCoach').mockResolvedValue({ answer: null, fallbackReason: 'invalid_key' });
     try {
-      render(<CoachAI advice={{ title: 'Repetir', why: 'Prueba', request: { kind: 'next_set', action: 'REPEAT', codes: ['WITHIN_RANGE'], uncertainty: 'low' } }} />);
-      fireEvent.click(screen.getByText(/Consultar disponibilidad/));
-      fireEvent.click(await screen.findByText(/Explicar esta sugerencia/));
-      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/rechazó la clave.*Texto local/));
+      render(<CoachChat open onClose={() => {}} />);
+      fireEvent.change(await screen.findByLabelText('Tu pregunta'), { target: { value: '¿Subo peso?' } });
+      fireEvent.click(screen.getByText('Enviar'));
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/rechazó la clave/));
     } finally {
       vi.restoreAllMocks();
     }

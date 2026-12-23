@@ -1,4 +1,5 @@
 import { CoachReport } from '@/components/TrueCoach';
+import { FeltMuscles } from '@/components/SensationSheet';
 import React, { useEffect, useState } from 'react';
 import {
   Award,
@@ -376,6 +377,8 @@ export const WorkoutSummaryScreen: React.FC<WorkoutSummaryScreenProps> = ({ work
           ))}
         </Card>
       )}
+
+      <FeltMuscles workoutId={workout.id} names={exMap} />
 
       {full && <CoachReport full={full} names={exMap} />}
 

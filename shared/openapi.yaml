@@ -796,7 +796,7 @@ paths:
     put:
       tags: [Coach]
       summary: Consentimiento explícito del usuario para enviar códigos de regla a Groq (revocable)
-      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [consent], properties: { consent: { type: boolean } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [consent], properties: { consent: { type: boolean }, training: { type: boolean, description: 'Permite además enviar pesos, series y datos del perfil para /coach/ai/load y /coach/ai/chat' } } } } } }
       responses: { '200': { description: 'Estado actualizado' } }
   /coach/ai/explain:
     post:
@@ -819,6 +819,19 @@ paths:
                 uncertainty: { type: string, enum: [low, medium, high] }
                 allowedChanges: { type: array, items: { type: string, enum: [minRirForIncrease, maxRpeForIncrease, reviewAfterSessionsBelowMin, fatigueBlockThreshold, cutPriority, bulkPriority] } }
       responses: { '200': { description: 'ExplainResult { source: ai|local, explanation, localExplanation, proposals, requiresConfirmation: true, fallbackReason, cached }' }, '400': { $ref: '#/components/responses/Error' } }
+
+  /coach/ai/load:
+    post:
+      tags: [Coach]
+      summary: Peso y repeticiones de la próxima serie. Groq elige entre bajar, mantener o subir; sin IA responde la regla local (200 siempre)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [exercise, input], properties: { exercise: { type: string, maxLength: 150 }, input: { type: object, description: 'AdvisorInput (shared/logic/load-advisor.ts)' } } } } } }
+      responses: { '200': { description: 'LoadAnswer { source: ai|local, advice, fallbackReason }' }, '400': { $ref: '#/components/responses/Error' } }
+  /coach/ai/chat:
+    post:
+      tags: [Coach]
+      summary: Pregunta abierta al entrenador. El servidor añade el contexto de entrenamiento del usuario
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, required: [messages], properties: { messages: { type: array, minItems: 1, maxItems: 20, items: { type: object, required: [role, content], properties: { role: { type: string, enum: [user, assistant] }, content: { type: string, maxLength: 2000 } } } }, exercise: { type: string, maxLength: 150 } } } } } }
+      responses: { '200': { description: 'ChatAnswer { answer, fallbackReason }' }, '400': { $ref: '#/components/responses/Error' } }
 
   # ---------------------------------------------------------------- MI GIMNASIO (v1.1)
   /machines/{id}/history:
@@ -1079,7 +1092,7 @@ components:
     Resource:
       type: string
       description: Recursos con CRUD genérico y sincronización
-      enum: [profiles, preferences, body-measurements, training-phases, muscles, equipment, exercises, exercise-muscles, exercise-variants, exercise-substitutions, exercise-preferences, gyms, machines, weight-scales, bars, plates, routines, routine-days, routine-exercises, workouts, workout-exercises, workout-sets, personal-records, notes, progress-photos, recovery-logs, rotation-plans, mobility-movements, warmup-plans, warmup-sessions, exercise-ratings, machine-settings, scale-captures, progression-decisions]
+      enum: [profiles, preferences, body-measurements, training-phases, muscles, equipment, exercises, exercise-muscles, exercise-variants, exercise-substitutions, exercise-preferences, gyms, machines, weight-scales, bars, plates, routines, routine-days, routine-exercises, workouts, workout-exercises, workout-sets, personal-records, notes, progress-photos, recovery-logs, rotation-plans, mobility-movements, warmup-plans, warmup-sessions, exercise-ratings, machine-settings, scale-captures, progression-decisions, sensation-reports, app-feedback]
     SyncBase:
       type: object
       required: [id, version, createdAt, updatedAt]

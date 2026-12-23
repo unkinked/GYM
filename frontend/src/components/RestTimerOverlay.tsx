@@ -88,7 +88,7 @@ export const RestTimerOverlay: React.FC = () => {
 
   return (
     <div
-      className="fixed left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-[456px] rounded-[24px] bg-[var(--tg-surface)]/98 backdrop-blur-md border border-[var(--tg-accent-border)] p-4 shadow-2xl animate-tg-fade"
+      className="tg-hide-with-keyboard fixed left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] max-w-[456px] rounded-[24px] bg-[var(--tg-surface)]/98 backdrop-blur-md border border-[var(--tg-accent-border)] p-4 shadow-2xl animate-tg-fade"
       style={{ bottom: 'calc(var(--nav-height) + var(--safe-bottom) + 12px)' }}
     >
       <div className="flex items-center justify-between gap-2 mb-3">

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Check, Clock, Flame, Pencil, Trash2 } from 'lucide-react';
 import type { Exercise, WeightUnit, WorkoutSet } from '@/types/api';
+import { FeltMuscles } from '@/components/SensationSheet';
 import { useConfirm } from '@/components/useConfirm';
 import { BottomSheet } from '@/design-system/BottomSheet';
 import { Button } from '@/design-system/Button';
@@ -150,6 +151,8 @@ export const WorkoutDetailScreen: React.FC<WorkoutDetailScreenProps> = ({ workou
         {doneCount} de {allSets.length} series hechas
         {editable && allSets.length > 0 ? ' · Toca una serie para corregirla' : ''}
       </p>
+
+      <FeltMuscles workoutId={workoutId} names={exMap} />
 
       <div className="space-y-3">
         {full.exercises.map((we) => (

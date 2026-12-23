@@ -7,7 +7,6 @@ import { profileRepo } from '@/repositories/profileRepo';
 import { apiClient } from '@/services/apiClient';
 import { mediaService } from '@/services/mediaService';
 import { syncEngine } from '@/services/syncEngine';
-import { nextCutPhase } from '@/utils/trainingPhase';
 import { useAppStore } from '@/state/useAppStore';
 
 describe('Flujo de UI: Instalación limpia (PC QR + Recuperación) y Onboarding offline', () => {
@@ -117,7 +116,7 @@ describe('Flujo de UI: Instalación limpia (PC QR + Recuperación) y Onboarding 
 
     const savedProfile = await profileRepo.getProfile();
     expect(savedProfile?.onboardingCompleted).toBe(true);
-    expect(savedProfile?.heightCm).toBe(178);
+    expect(savedProfile?.heightCm).toBeNull();
     expect(await profileRepo.listMeasurements()).toHaveLength(0);
   });
 
@@ -140,16 +139,16 @@ describe('Flujo de UI: Instalación limpia (PC QR + Recuperación) y Onboarding 
 
     const savedProfile = await profileRepo.getProfile();
     expect(savedProfile?.onboardingCompleted).toBe(true);
-    expect(savedProfile?.heightCm).toBe(178);
+    expect(savedProfile?.heightCm).toBeNull();
     expect(savedProfile?.birthDate).toBeNull();
 
     // No debe haber registrado un peso automático si el usuario dejó el campo vacío
     const measurements = await profileRepo.listMeasurements();
     expect(measurements).toHaveLength(0);
 
-    // Debe haber creado la etapa de Definición desde el mes siguiente
+    // Ninguna definición se programa por fecha
     const phases = await profileRepo.listPhases();
-    expect(phases.some((p) => p.type === 'definicion' && p.startDate === nextCutPhase().startDate)).toBe(true);
+    expect(phases.map((p) => [p.type, p.endDate])).toEqual([['volumen', null]]);
     expect(useAppStore.getState().profile?.onboardingCompleted).toBe(true);
   });
 });

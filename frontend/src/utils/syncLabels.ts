@@ -8,6 +8,7 @@ const ENTITY_LABELS: Record<string, string> = {
   bars: 'Barra', plates: 'Disco', 'dumbbell-racks': 'Mancuernas', exercises: 'Ejercicio', 'exercise-preferences': 'Preferencia de ejercicio',
   routines: 'Rutina', 'routine-days': 'Día de rutina', 'routine-exercises': 'Ejercicio de rutina', workouts: 'Entrenamiento',
   'workout-exercises': 'Ejercicio del entrenamiento', 'workout-sets': 'Serie', 'personal-records': 'Récord',
+  'sensation-reports': 'Músculos sentidos', 'app-feedback': 'Sugerencia',
 };
 
 const FIELD_LABELS: Record<string, string> = {

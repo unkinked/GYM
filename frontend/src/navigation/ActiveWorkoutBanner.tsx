@@ -63,7 +63,7 @@ export const ActiveWorkoutBanner: React.FC = () => {
 
   return (
     <div
-      className="fixed left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[456px] rounded-[18px] bg-[var(--tg-surface-2)]/96 backdrop-blur-md border border-[var(--tg-accent-border)] shadow-2xl overflow-hidden animate-tg-fade"
+      className="tg-hide-with-keyboard fixed left-1/2 -translate-x-1/2 z-30 w-[calc(100%-24px)] max-w-[456px] rounded-[18px] bg-[var(--tg-surface-2)]/96 backdrop-blur-md border border-[var(--tg-accent-border)] shadow-2xl overflow-hidden animate-tg-fade"
       style={{ bottom: 'calc(var(--nav-height) + var(--safe-bottom) + 10px)' }}
     >
       <div className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">

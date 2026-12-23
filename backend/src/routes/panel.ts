@@ -21,6 +21,7 @@ import { ok, parse } from '../lib/http.js';
 import { nowIso } from '../lib/util.js';
 import { createPairingCode, invalidatePairingCodes, pairingStatus, authorizeRemoteQr } from '../modules/auth.js';
 import { createBackup, listBackups, nextAutoBackupAt, pruneBackups, resolveBackup, verifyBackup } from '../modules/backup.js';
+import { addPerson, listFeedback, listPeople, MAX_PEOPLE, ownerId, requirePerson } from '../modules/people.js';
 import { recentEvents, recordEvent } from '../modules/events.js';
 import { checkAdminKey, detectLan, hostInfo, type LanAddress } from '../modules/server-host.js';
 import { getAsset, listAssets, safeMediaPath, scanMedia, sendRanged, setReview, thumbMime } from '../modules/media.js';
@@ -71,8 +72,7 @@ export function serverStatus(deps: PanelDeps) {
                            FROM media_assets WHERE deleted_at IS NULL AND review_status <> 'rejected'`);
   let diskFree: number | null = null;
   try { const s = statfsSync(resolve(config.MEDIA_DIR)); diskFree = s.bavail * s.bsize; } catch { /* sin dato */ }
-  const user = get(db, 'SELECT id FROM users ORDER BY created_at LIMIT 1');
-  const cov = mediaCoverage(db, user ? String(user.id) : null);
+  const cov = mediaCoverage(db, ownerId(db));
   const lan = deps.lan();
   const h = hostInfo();
   return {
@@ -144,13 +144,14 @@ export function registerServerPanel(app: FastifyInstance, deps: PanelDeps): void
 
     // --- Vinculación
     p.post('/server/api/pairing', async (req) => {
-      const b = parse(z.object({ minutes: z.number().int().min(1).max(60).optional(), method: z.enum(['qr', 'manual', 'remote']).optional() }), req.body ?? {});
+      const b = parse(z.object({ minutes: z.number().int().min(1).max(60).optional(), method: z.enum(['qr', 'manual', 'remote']).optional(), personId: z.string().uuid().optional() }), req.body ?? {});
+      if (b.personId) requirePerson(db, b.personId);
       const remote = b.method === 'remote';
       if (remote && (config.REMOTE_ENABLED !== 'true' || !/^https:\/\/[a-z0-9.-]+\/?$/i.test(config.PUBLIC_URL))) {
         throw new AppError(409, 'INVALID_STATE', 'El acceso por internet no está configurado en este PC. En el Wi-Fi de casa usa «Generar QR».');
       }
       // Una base nueva aún no tiene usuario: lo crea /auth/pair al vincular el primer teléfono
-      const c = createPairingCode(db, remote ? 2 : b.minutes ?? config.PAIRING_TTL_MINUTES, b.method === 'manual' ? 'manual' : 'qr');
+      const c = createPairingCode(db, remote ? 2 : b.minutes ?? config.PAIRING_TTL_MINUTES, b.method === 'manual' ? 'manual' : 'qr', b.personId ?? null);
       if (remote) authorizeRemoteQr(db, c.code);
       const lan = deps.lan();
       const tls = deps.tls();
@@ -175,9 +176,19 @@ export function registerServerPanel(app: FastifyInstance, deps: PanelDeps): void
     });
     p.delete('/server/api/pairing', async () => ok({ invalidated: invalidatePairingCodes(db) }));
 
+    // --- Personas y sugerencias
+    p.get('/server/api/people', async () => ok({ max: MAX_PEOPLE, items: listPeople(db) }));
+    p.post('/server/api/people', async (req) => {
+      const b = parse(z.object({ name: z.string().trim().min(1).max(60) }).strict(), req.body);
+      const r = addPerson(db, b.name);
+      recordEvent({ level: 'info', surface: 'local', message: 'Persona añadida desde el panel' });
+      return ok(r);
+    });
+    p.get('/server/api/feedback', async () => ok(listFeedback(db)));
+
     // --- Dispositivos
-    p.get('/server/api/devices', async () => ok(all(db, 'SELECT id, name, platform, paired_via, created_at, last_seen_at, last_push_at, last_pull_at, revoked_at FROM devices ORDER BY created_at').map((d) => ({
-      id: d.id, name: d.name, platform: d.platform, pairedVia: d.paired_via ?? null, createdAt: d.created_at, lastSeenAt: d.last_seen_at, lastPushAt: d.last_push_at, lastPullAt: d.last_pull_at ?? null, revokedAt: d.revoked_at,
+    p.get('/server/api/devices', async () => ok(all(db, 'SELECT id, user_id, name, platform, paired_via, created_at, last_seen_at, last_push_at, last_pull_at, revoked_at FROM devices ORDER BY created_at').map((d) => ({
+      id: d.id, personId: d.user_id, name: d.name, platform: d.platform, pairedVia: d.paired_via ?? null, createdAt: d.created_at, lastSeenAt: d.last_seen_at, lastPushAt: d.last_push_at, lastPullAt: d.last_pull_at ?? null, revokedAt: d.revoked_at,
     }))));
     p.post<{ Params: { id: string } }>('/server/api/devices/:id/revoke', async (req) => {
       const d = get(db, 'SELECT id FROM devices WHERE id = ?', req.params.id);

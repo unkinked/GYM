@@ -54,7 +54,7 @@ describe('Cambios que quedaban atascados en el teléfono', () => {
 
   it('un tipo que el servidor no conoce se guarda completo y no bloquea la cola', async () => {
     const { pc, push } = await withExercise();
-    const report = op('sensation-reports', id(), { zone: 'hombro', level: 3 });
+    const report = op('food-entries', id(), { zone: 'hombro', level: 3 });
     expect((await push(report)).summary).toMatchObject({ applied: 1, rejected: 0 });
     expect((await push(report)).summary).toMatchObject({ duplicate: 1, rejected: 0 });
     const rows = pc.db.prepare('SELECT entity, data FROM sync_parked_operations').all();

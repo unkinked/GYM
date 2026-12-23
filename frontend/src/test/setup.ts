@@ -1,5 +1,9 @@
 import 'fake-indexeddb/auto';
 import '@testing-library/jest-dom/vitest';
+import { configure } from '@testing-library/react';
+
+// Con todas las pruebas a la vez, 1 s no alcanza para cargar una pantalla
+configure({ asyncUtilTimeout: 6000 });
 
 // In-memory Storage estable para Node 25 + jsdom
 const memoryStore = new Map<string, string>();

@@ -109,3 +109,8 @@
   --tg-border-subtle: #E3E8EE;
   --tg-shadow-card: 0 6px 18px rgba(12, 16, 20, 0.06);
 }
+
+/* Con el teclado abierto, las barras fijas de abajo se ocultan en vez de subir encima de él */
+:root[data-keyboard] .tg-hide-with-keyboard {
+  display: none;
+}

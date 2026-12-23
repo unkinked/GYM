@@ -21,7 +21,7 @@ export const BottomNav: React.FC = () => {
   return (
     <nav
       aria-label="Navegación principal"
-      className="fixed bottom-0 left-1/2 -translate-x-1/2 z-40 w-full max-w-[480px] bg-[var(--tg-bg)]/95 backdrop-blur-md border-t border-[var(--tg-border)]"
+      className="tg-hide-with-keyboard fixed bottom-0 left-1/2 -translate-x-1/2 z-40 w-full max-w-[480px] bg-[var(--tg-bg)]/95 backdrop-blur-md border-t border-[var(--tg-border)]"
       style={{ paddingBottom: 'var(--safe-bottom)' }}
     >
       <div className="grid grid-cols-5 items-end h-[74px] px-2 pb-2">

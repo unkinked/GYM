@@ -59,8 +59,8 @@ const schema = z.object({
   /** Modelo de Groq; verificar disponibilidad en la consola de Groq antes de activarlo. */
   COACH_AI_MODEL: z.string().min(1).max(100).default('openai/gpt-oss-20b'),
   COACH_AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(15000),
-  COACH_AI_PER_MINUTE: z.coerce.number().int().min(1).max(60).default(4),
-  COACH_AI_PER_DAY: z.coerce.number().int().min(1).max(1000).default(40),
+  COACH_AI_PER_MINUTE: z.coerce.number().int().min(1).max(60).default(10),
+  COACH_AI_PER_DAY: z.coerce.number().int().min(1).max(1000).default(200),
 });
 
 export type Config = z.infer<typeof schema> & { corsOrigins: string[] };

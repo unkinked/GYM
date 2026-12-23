@@ -3,7 +3,6 @@ import { Capacitor } from '@capacitor/core';
 import {
   ArrowLeft,
   ArrowRight,
-  Calendar,
   Check,
   CheckCircle2,
   CloudDownload,
@@ -51,7 +50,6 @@ import { useAppStore } from '@/state/useAppStore';
 import { formatShortDateEs, toIsoDate } from '@/utils/dates';
 import { hapticLight, hapticSuccess } from '@/utils/haptics';
 import { heightFeedback, parseDecimal, parseHeightCm, rangeError } from '@/utils/numbers';
-import { nextCutPhase } from '@/utils/trainingPhase';
 
 const OFFLINE_TOTAL_STEPS = 9;
 const PC_TOTAL_STEPS = 6;
@@ -158,7 +156,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
   const [name, setName] = useState('');
   const [birthDate, setBirthDate] = useState('');
   const [sex, setSex] = useState<Profile['sex']>(null);
-  const [heightCm, setHeightCm] = useState('178');
+  const [heightCm, setHeightCm] = useState('');
   const [weightKg, setWeightKg] = useState('');
 
   // Medidas opcionales (ruta offline)
@@ -170,8 +168,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
   // Objetivo y etapa
   const [goal, setGoal] = useState<NonNullable<Profile['goal']>>('hipertrofia');
   const [currentPhaseType, setCurrentPhaseType] = useState<PhaseType>('volumen');
-  const [planNextCut, setPlanNextCut] = useState(true);
-  const [nextCut] = useState(() => nextCutPhase());
+  const [cutWeight, setCutWeight] = useState('');
+  const cutWeightError = rangeError(cutWeight, 30, 300);
+  const cutTargetKg = cutWeightError ? null : parseDecimal(cutWeight);
 
   const height = parseHeightCm(heightCm);
   const weightError = rangeError(weightKg, 20, 400);
@@ -483,10 +482,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
     try {
       const existing = await profileRepo.getProfile();
       const existingPhases = await profileRepo.listPhases();
-      // El PC puede traer ya una definición en curso o programada: no se duplica
-      const scheduleCut =
-        planNextCut &&
-        !existingPhases.some((p) => p.type === 'definicion' && (!p.endDate || p.endDate >= toIsoDate()));
       const parsedHeight = height.ok ? height.cm : null;
       const parsedWeight = parseDecimal(weightKg);
 
@@ -498,7 +493,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
         goal,
         experience: existing?.experience ?? experience,
         weeklyFrequency: existing?.weeklyFrequency ?? weeklyFrequency,
-        targetDate: scheduleCut ? nextCut.startDate : existing?.targetDate ?? null,
+        targetDate: existing?.targetDate ?? null,
         onboardingCompleted: true,
       });
 
@@ -520,19 +515,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
                 ? 'Etapa actual: Definición'
                 : `Etapa actual: ${currentPhaseType}`,
           startDate: toIsoDate(),
-          endDate: planNextCut ? nextCut.previousEndDate : null,
-          targetWeightKg: null,
-          notes: 'Configurada durante el primer inicio.',
-        });
-      }
-      if (scheduleCut) {
-        await profileRepo.savePhase({
-          type: 'definicion',
-          name: nextCut.name,
-          startDate: nextCut.startDate,
           endDate: null,
-          targetWeightKg: null,
-          notes: 'Próxima etapa programada de definición.',
+          targetWeightKg: currentPhaseType === 'definicion' ? null : cutTargetKg,
+          notes: 'Configurada durante el primer inicio.',
         });
       }
 
@@ -572,7 +557,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
         goal,
         experience,
         weeklyFrequency,
-        targetDate: planNextCut ? nextCut.startDate : null,
+        targetDate: null,
         onboardingCompleted: true,
       });
 
@@ -604,21 +589,11 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
               ? 'Etapa actual: Definición'
               : `Etapa actual: ${currentPhaseType}`,
         startDate: toIsoDate(),
-        endDate: planNextCut ? nextCut.previousEndDate : null,
-        targetWeightKg: null,
+        endDate: null,
+        targetWeightKg: currentPhaseType === 'definicion' ? null : cutTargetKg,
         notes: 'Creada durante configuración inicial.',
       });
 
-      if (planNextCut) {
-        await profileRepo.savePhase({
-          type: 'definicion',
-          name: nextCut.name,
-          startDate: nextCut.startDate,
-          endDate: null,
-          targetWeightKg: null,
-          notes: 'Próxima etapa programada de definición.',
-        });
-      }
 
       await profileRepo.updatePreferences({
         weightUnit,
@@ -1047,33 +1022,17 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
               />
             </div>
 
-            <Card
-              accent={planNextCut}
-              interactive
-              onClick={() => setPlanNextCut((v) => !v)}
-              className="flex items-start justify-between gap-3"
-            >
-              <div className="flex items-start gap-3">
-                <Calendar className="h-5 w-5 text-[var(--tg-accent)] shrink-0 mt-0.5" />
-                <div>
-                  <div className="text-[13.5px] font-bold text-[var(--tg-text)]">
-                    Etapa de Definición — {nextCut.monthLabel}
-                  </div>
-                  <p className="text-[12px] text-[var(--tg-text-secondary)] mt-0.5">
-                    Mantener seguimiento preparado para tu próxima definición.
-                  </p>
-                </div>
-              </div>
-              <div
-                className={`h-6 w-6 rounded-full border flex items-center justify-center shrink-0 ${
-                  planNextCut
-                    ? 'bg-[var(--tg-accent)] border-[var(--tg-accent)] text-[var(--tg-accent-ink)]'
-                    : 'border-[var(--tg-border)]'
-                }`}
-              >
-                {planNextCut && <Check className="h-3.5 w-3.5 stroke-[3]" />}
-              </div>
-            </Card>
+            {currentPhaseType !== 'definicion' && (
+              <Input
+                label="¿Con qué peso quieres empezar definición? (kg, opcional)"
+                inputMode="decimal"
+                placeholder="Ej. 86"
+                hint="Sin fecha: la app te avisará al llegar a ese peso."
+                error={cutWeightError}
+                value={cutWeight}
+                onChange={(e) => setCutWeight(e.target.value)}
+              />
+            )}
           </div>
         )}
 
@@ -1419,33 +1378,17 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCompleted 
               ))}
             </div>
 
-            <Card
-              accent={planNextCut}
-              interactive
-              onClick={() => setPlanNextCut((v) => !v)}
-              className="flex items-start justify-between gap-3"
-            >
-              <div className="flex items-start gap-3">
-                <Calendar className="h-5 w-5 text-[var(--tg-accent)] shrink-0 mt-0.5" />
-                <div>
-                  <div className="text-[14px] font-bold text-[var(--tg-text)]">
-                    Programar etapa de Definición ({nextCut.monthLabel})
-                  </div>
-                  <p className="text-[12px] text-[var(--tg-text-secondary)] mt-0.5">
-                    Activa cuenta regresiva y seguimiento comparativo para tu próxima definición.
-                  </p>
-                </div>
-              </div>
-              <div
-                className={`h-6 w-6 rounded-full border flex items-center justify-center shrink-0 ${
-                  planNextCut
-                    ? 'bg-[var(--tg-accent)] border-[var(--tg-accent)] text-[var(--tg-accent-ink)]'
-                    : 'border-[var(--tg-border)]'
-                }`}
-              >
-                {planNextCut && <Check className="h-3.5 w-3.5 stroke-[3]" />}
-              </div>
-            </Card>
+            {currentPhaseType !== 'definicion' && (
+              <Input
+                label="¿Con qué peso quieres empezar definición? (kg, opcional)"
+                inputMode="decimal"
+                placeholder="Ej. 86"
+                hint="Sin fecha: la app te avisará al llegar a ese peso."
+                error={cutWeightError}
+                value={cutWeight}
+                onChange={(e) => setCutWeight(e.target.value)}
+              />
+            )}
           </div>
         )}
 

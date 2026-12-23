@@ -10,6 +10,7 @@ import { all, get, run, transaction } from '../db/database.js';
 import { ENTITIES, entityFor, writeSchema, type EntitySpec } from '../db/entities.js';
 import { type Ctx, create, lacksRequiredParent, serialize, softDelete, update, withMissingRefs } from '../db/repository.js';
 import { AppError, badRequest, notFound } from '../lib/errors.js';
+import { isSharedCatalogId } from '../modules/people.js';
 import { nowIso, uuid } from '../lib/util.js';
 
 type Rec = Record<string, unknown>;
@@ -141,6 +142,8 @@ function applyOp(ctx: Ctx, deviceId: string, op: Op): OpResult {
   const data = writableData(spec, op.data);
   const own = get(ctx.db, `SELECT * FROM ${spec.table} WHERE id = ?`, op.entityId);
   const row = own ?? (op.op === 'upsert' ? findByNaturalKey(ctx, spec, data) : undefined);
+  // Catálogo de fábrica (músculos, equipos, ejercicios): ya lo trajo otra persona y es el mismo en todos los teléfonos
+  if (row && row.user_id !== null && row.user_id !== ctx.userId && isSharedCatalogId(op.entityId)) return base;
   if (row && row.user_id !== null && row.user_id !== ctx.userId) return { ...base, status: 'rejected', error: { code: 'FORBIDDEN', message: 'El registro pertenece a otro usuario' } };
   const current = row ? serialize(spec, row)! : null;
   const sctx: Ctx = { ...ctx, deviceId };

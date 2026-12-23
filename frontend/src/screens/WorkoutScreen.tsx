@@ -1,4 +1,5 @@
 import { LiveCoach } from '@/components/TrueCoach';
+import { SensationSheet } from '@/components/SensationSheet';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertOctagon,
@@ -127,6 +128,7 @@ export const WorkoutScreen: React.FC = () => {
   // Sheets y diálogos
   const [weightPickerCtx, setWeightPickerCtx] = useState<{ set: WorkoutSet; ex: Exercise } | null>(null);
   const [swapOpen, setSwapOpen] = useState(false);
+  const [sensationFor, setSensationFor] = useState<string | null>(null);
   const [tipsEx, setTipsEx] = useState<Exercise | null>(null);
   const [inlineDemoOpen, setInlineDemoOpen] = useState(false);
   const [addExOpen, setAddExOpen] = useState(false);
@@ -464,6 +466,9 @@ export const WorkoutScreen: React.FC = () => {
           : 'Última serie';
 
     await toggleCompleteSet(set.id, exName, restSec, shouldStartTimer, nextHint);
+
+    // Al cerrar la última serie, el avatar pregunta qué músculos se sintieron
+    if (completing && nextUnfinishedIdx < 0) setSensationFor(weId);
 
     if (completing && isThisFirstSuperset && nextSupersetPeerIdx !== null) {
       setCurrentExerciseIndex(nextSupersetPeerIdx);
@@ -1092,11 +1097,7 @@ export const WorkoutScreen: React.FC = () => {
               )}
 
               {/* Acciones del ejercicio */}
-              <div className="grid grid-cols-3 gap-2">
-                <Button variant="secondary" size="sm" onClick={() => setSwapOpen(true)}>
-                  <RefreshCw className="h-3.5 w-3.5 text-[var(--tg-accent)]" />
-                  <span>Cambiar</span>
-                </Button>
+              <div className="grid grid-cols-2 gap-2">
                 <Button variant="secondary" size="sm" onClick={() => setTipsEx(currentExercise)}>
                   <Info className="h-3.5 w-3.5 text-[#4C8DFF]" />
                   <span>Demo/Guía</span>
@@ -1108,6 +1109,10 @@ export const WorkoutScreen: React.FC = () => {
                 >
                   <Timer className="h-3.5 w-3.5 text-[var(--tg-accent)]" />
                   <span>{defaultRestSeconds}s</span>
+                </Button>
+                <Button variant="secondary" size="sm" className="col-span-2" onClick={() => setSwapOpen(true)}>
+                  <RefreshCw className="h-3.5 w-3.5 text-[var(--tg-accent)]" />
+                  <span>Cambiar ejercicio</span>
                 </Button>
               </div>
 
@@ -1139,7 +1144,7 @@ export const WorkoutScreen: React.FC = () => {
 
             {preferences?.progression?.enabled !== false && <LiveCoach
               key={[currentWe.id,currentWe.exerciseId,currentWe.machineId,currentWe.discomfort].join(':')}
-              w={w} entry={currentWe} />}
+              w={w} entry={currentWe} exerciseName={currentExercise.name} />}
             {/* Tabla editable de series */}
             <Card padding="sm" className="space-y-2">
               <div className="grid grid-cols-[30px_46px_minmax(66px,1fr)_48px_40px_40px] gap-1 px-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[var(--tg-text-secondary)]">
@@ -1181,6 +1186,12 @@ export const WorkoutScreen: React.FC = () => {
                 )}
               </div>
             </Card>
+
+            {currentWe.sets.some((s) => s.completed) && (
+              <Button variant="secondary" fullWidth onClick={() => setSensationFor(currentWe.id)}>
+                <span>¿Qué músculos sentiste?</span>
+              </Button>
+            )}
 
             <ExerciseNoteInput
               key={currentWe.id}
@@ -1272,6 +1283,26 @@ export const WorkoutScreen: React.FC = () => {
         />
       )}
 
+      {(() => {
+        const entry = activeWorkout.exercises.find((e) => e.id === sensationFor);
+        const ex = entry ? exMap.get(entry.exerciseId) : undefined;
+        return entry && ex && (
+          <SensationSheet
+            key={entry.id}
+            entry={entry}
+            exerciseName={ex.name}
+            workoutId={w.id}
+            primarySlug={ex.primaryMuscleId ? muscleMap.get(ex.primaryMuscleId)?.slug ?? null : null}
+            onClose={() => setSensationFor(null)}
+            onSaved={(discomfort) => {
+              setSensationFor(null);
+              void useWorkoutStore.getState().reloadActiveWorkout();
+              showToast(discomfort ? 'Guardado. No te propondré más peso en este ejercicio hoy.' : 'Sensaciones guardadas.', discomfort ? 'warning' : 'success');
+            }}
+          />
+        );
+      })()}
+
       {/* Sustitución segura en sesión */}
       {currentWe && currentExercise && (
         <ExerciseSwapSheet
@@ -1279,11 +1310,11 @@ export const WorkoutScreen: React.FC = () => {
           onClose={() => setSwapOpen(false)}
           exerciseId={currentExercise.id}
           exerciseName={currentExercise.name}
-          onSelectSubstitute={(newEx, reasonLabel) => {
+          onSelectSubstitute={(newEx, note) => {
             void replaceExercise(
               currentWe.id,
               newEx.id,
-              `Sustituido (${reasonLabel}) por ${newEx.name}`,
+              note,
             );
             showToast(`Cambiado a ${newEx.name}.`, 'success');
           }}

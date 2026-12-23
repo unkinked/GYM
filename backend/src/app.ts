@@ -27,6 +27,7 @@ import { backupBeforeMigrations, startBackupScheduler } from './modules/backup.j
 import { registerRelease1, imageKind, MAX_IMAGE_BYTES } from './routes/release1.js';
 import { registerRc3Api, syncCompleteness } from './routes/rc3.js';
 import { registerCoachApi } from './routes/coach.js';
+import { hasScopedIds, scopeIds, unscopeIds } from './modules/people.js';
 import { coachAiFromConfig, type CoachAiProvider } from './modules/coach-ai.js';
 import { registerServerPanel, type SurfaceState } from './routes/panel.js';
 import { recordEvent } from './modules/events.js';
@@ -173,6 +174,19 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
         if (typeof t === 'string' && t.length < 4096) req.headers.authorization = `Bearer ${t}`;
       }
       req.auth = authenticate(db, config, req);
+    });
+    // Personas añadidas: los identificadores fijos de sus plantillas se guardan con su marca y vuelven sin ella
+    api.addHook('preValidation', async (req) => {
+      if (!req.auth || !hasScopedIds(db, req.auth.userId)) return;
+      const userId = req.auth.userId;
+      const scoped = <T>(v: T): T => (v && typeof v === 'object' && !Buffer.isBuffer(v) ? JSON.parse(scopeIds(userId, JSON.stringify(v))) as T : v);
+      req.body = scoped(req.body);
+      req.params = scoped(req.params);
+      req.query = scoped(req.query);
+    });
+    api.addHook('onSend', async (req, _reply, payload) => {
+      if (typeof payload !== 'string' || !req.auth || !hasScopedIds(db, req.auth.userId)) return payload;
+      return unscopeIds(req.auth.userId, payload);
     });
     const ctxOf = (req: { auth?: { userId: string; deviceId: string } }): Ctx => ({ db, userId: req.auth!.userId, deviceId: req.auth!.deviceId });
     const tzOf = (ctx: Ctx) => String(get(db, 'SELECT timezone FROM preferences WHERE user_id = ? AND deleted_at IS NULL', ctx.userId)?.timezone ?? config.DEFAULT_TIMEZONE);

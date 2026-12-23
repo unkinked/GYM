@@ -180,21 +180,26 @@ async function refreshAuthToken(baseUrl: string, refreshToken: string): Promise<
   }
 }
 
-export type CoachStatus = { enabled: boolean; configured: boolean; consent: boolean; available: boolean };
+export type CoachStatus = { enabled: boolean; configured: boolean; consent: boolean; training?: boolean; available: boolean };
+export type ChatTurn = { role: 'user' | 'assistant'; content: string };
 export const apiClient = {
   async coachStatus(consent?: boolean) {
     const result = consent === undefined
       ? await request<CoachStatus>('/coach/ai/status', { timeoutMs: 5000 })
-      : await request<CoachStatus>('/coach/ai/consent', { method: 'PUT', body: JSON.stringify({consent}) });
+      : await request<CoachStatus>('/coach/ai/consent', { method: 'PUT', body: JSON.stringify({ consent, training: consent }) });
     return result.data;
   },
 
-  async explainCoach(input: import('./coach').ExplanationRequest) {
-    const { kind, action, outcome, codes, uncertainty } = input;
-    const result = await request<{source: 'local' | 'ai'; explanation: string; fallbackReason?: string | null}>('/coach/ai/explain', {
-      // Más que la espera del servidor (30 s como máximo): si no, la app se rinde antes que él
-      timeoutMs: 35000, method: 'POST', body: JSON.stringify({ kind, action, outcome, codes, uncertainty, allowedChanges: [] }),
-    });
+  // Más que la espera del servidor (30 s como máximo): si no, la app se rinde antes que él
+  async recommendLoad(exercise: string, input: import('@shared/logic/load-advisor').AdvisorInput) {
+    const result = await request<{ source: 'local' | 'ai'; advice: import('@shared/logic/load-advisor').LoadAdvice | null; fallbackReason: string | null }>(
+      '/coach/ai/load', { timeoutMs: 35000, method: 'POST', body: JSON.stringify({ exercise, input }) });
+    return result.data;
+  },
+
+  async askCoach(messages: ChatTurn[], exercise?: string) {
+    const result = await request<{ answer: string | null; fallbackReason: string | null }>(
+      '/coach/ai/chat', { timeoutMs: 35000, method: 'POST', body: JSON.stringify({ messages, ...(exercise ? { exercise } : {}) }) });
     return result.data;
   },
 

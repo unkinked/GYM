@@ -7,6 +7,7 @@ import type { Config } from '../config.js';
 import { AppError, notFound, unauthorized } from '../lib/errors.js';
 import { nowIso, sha256, uuid } from '../lib/util.js';
 import { ok, parse } from '../lib/http.js';
+import { ownerId } from './people.js';
 
 // ------------------------------------------------------------------ JWT HS256 mínimo
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -50,7 +51,7 @@ export function verifyPassword(pw: string, stored: string): boolean {
 // ------------------------------------------------------------------ Emparejamiento
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const normalizeCode = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
-export function createPairingCode(db: DB, ttlMinutes = 10, method: 'qr' | 'manual' | 'cli' = 'cli'): { id: string; code: string; expiresAt: string } {
+export function createPairingCode(db: DB, ttlMinutes = 10, method: 'qr' | 'manual' | 'cli' = 'cli', userId: string | null = null): { id: string; code: string; expiresAt: string } {
   // 8 símbolos de un alfabeto de 31 (sin 0/O/1/I/L) ≈ 39,6 bits; sesgo de módulo despreciable para un código de minutos
   const bytes = randomBytes(8);
   const raw = [...bytes].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
@@ -59,7 +60,7 @@ export function createPairingCode(db: DB, ttlMinutes = 10, method: 'qr' | 'manua
   const id = uuid();
   // Los códigos usados se conservan 1 día (estado en el panel); los caducados sin usar se eliminan
   run(db, 'DELETE FROM pairing_codes WHERE (used_at IS NULL AND expires_at < ?) OR (used_at IS NOT NULL AND used_at < ?)', nowIso(), new Date(Date.now() - 86400000).toISOString());
-  run(db, 'INSERT INTO pairing_codes (code_hash, expires_at, created_at, id, method) VALUES (?,?,?,?,?)', sha256(normalizeCode(code)), expiresAt, nowIso(), id, method);
+  run(db, 'INSERT INTO pairing_codes (code_hash, expires_at, created_at, id, method, user_id) VALUES (?,?,?,?,?,?)', sha256(normalizeCode(code)), expiresAt, nowIso(), id, method, userId);
   return { id, code, expiresAt };
 }
 
@@ -144,15 +145,14 @@ export function authRoutes(app: FastifyInstance, db: DB, cfg: Config, remote = f
       run(db, 'UPDATE pairing_codes SET used_at = ?, used_by_device_id = ? WHERE code_hash = ?', nowIso(), body.deviceId, code.code_hash);
       if (remote) remoteInvite.delete(db);
       const via = code.method ? String(code.method) : 'cli';
-      let user = get(db, 'SELECT id FROM users ORDER BY created_at LIMIT 1');
-      if (!user) {
-        const id = uuid();
-        run(db, 'INSERT INTO users (id, created_at, updated_at) VALUES (?,?,?)', id, nowIso(), nowIso());
-        user = { id };
+      // El código lleva a quién pertenece; sin persona indicada, es del dueño del servidor
+      let userId = code.user_id ? String(code.user_id) : ownerId(db);
+      if (!userId) {
+        userId = uuid();
+        run(db, 'INSERT INTO users (id, created_at, updated_at) VALUES (?,?,?)', userId, nowIso(), nowIso());
       }
-      const userId = String(user.id);
       const existing = get(db, 'SELECT user_id FROM devices WHERE id = ?', body.deviceId);
-      if (existing && existing.user_id !== userId) throw new AppError(409, 'CONFLICT', 'deviceId en uso');
+      if (existing && existing.user_id !== userId) throw new AppError(409, 'CONFLICT', 'Este teléfono ya está vinculado a otra persona. Reinstala la app para cambiarlo.');
       if (existing) {
         // Re-vinculación del mismo dispositivo: se revocan sus refresh tokens anteriores (rotación de credenciales)
         run(db, 'UPDATE refresh_tokens SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL', nowIso(), body.deviceId);

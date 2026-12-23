@@ -49,6 +49,8 @@ const RESOURCE_TABLE_MAP: Partial<Record<Resource, keyof typeof db>> = {
   'machine-settings': 'machineSettings',
   'scale-captures': 'scaleCaptures',
   'progression-decisions': 'progressionDecisions',
+  'sensation-reports': 'sensationReports',
+  'app-feedback': 'appFeedback',
 };
 
 type Rec = Record<string, unknown>;

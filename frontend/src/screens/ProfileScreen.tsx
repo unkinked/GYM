@@ -9,6 +9,8 @@ import {
   Download,
   FileSpreadsheet,
   History,
+  Lightbulb,
+  MessageCircle,
   Palette,
   RefreshCw,
   Scale,
@@ -20,6 +22,8 @@ import { Button } from '@/design-system/Button';
 import { Card } from '@/design-system/Card';
 import { Input } from '@/design-system/Input';
 import { BackgroundSheet } from '@/components/BackgroundSheet';
+import { CoachChat } from '@/components/CoachChat';
+import { FeedbackSheet } from '@/components/FeedbackSheet';
 import { SyncBadge } from '@/components/SyncBadge';
 import { profileRepo } from '@/repositories/profileRepo';
 import { useAppStore } from '@/state/useAppStore';
@@ -30,6 +34,8 @@ export const ProfileScreen: React.FC = () => {
 
   const [editOpen, setEditOpen] = useState(false);
   const [backgroundOpen, setBackgroundOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [name, setName] = useState(profile?.name ?? '');
   const [heightCm, setHeightCm] = useState(profile?.heightCm ? String(profile.heightCm) : '');
   const [goal, setGoal] = useState<NonNullable<Profile['goal']>>(profile?.goal ?? 'hipertrofia');
@@ -94,6 +100,12 @@ export const ProfileScreen: React.FC = () => {
       {/* Accesos directos principales */}
       <Card padding="none" className="divide-y divide-[var(--tg-border)]/70 overflow-hidden">
         {[
+          {
+            icon: <MessageCircle className="h-4 w-4 text-[var(--tg-accent)]" />,
+            title: 'Entrenador personal',
+            sub: 'Pregúntale lo que quieras',
+            onClick: () => setChatOpen(true),
+          },
           {
             icon: <Palette className="h-4 w-4 text-[var(--tg-accent)]" />,
             title: 'Personalización y tema',
@@ -160,6 +172,12 @@ export const ProfileScreen: React.FC = () => {
             sub: 'Batería, notificaciones y aviso de fin de descanso',
             onClick: () => setBackgroundOpen(true),
           },
+          {
+            icon: <Lightbulb className="h-4 w-4 text-[#FFAD42]" />,
+            title: 'Enviar sugerencia',
+            sub: 'Cuenta qué mejorarías o qué falla',
+            onClick: () => setFeedbackOpen(true),
+          },
         ].map((row) => (
           <button
             key={row.title}
@@ -181,6 +199,8 @@ export const ProfileScreen: React.FC = () => {
         ))}
       </Card>
 
+      <CoachChat open={chatOpen} onClose={() => setChatOpen(false)} />
+      <FeedbackSheet open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
       <BackgroundSheet open={backgroundOpen} onClose={() => setBackgroundOpen(false)} />
 
       <BottomSheet

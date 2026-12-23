@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { type DB, type Row, all, get, run, transaction } from './database.js';
 import { type EntitySpec, entityFor, writeSchema } from './entities.js';
 import { AppError, badRequest, notFound } from '../lib/errors.js';
+import { isSharedCatalogId } from '../modules/people.js';
 import { isUuid, nowIso, toSnake, uuid } from '../lib/util.js';
 
 export interface Ctx {
@@ -132,6 +133,7 @@ function checkParents(ctx: Ctx, spec: EntitySpec, data: Rec): void {
     const v = data[field];
     if (v === undefined || v === null) continue;
     const r = get(ctx.db, `SELECT user_id FROM ${table} WHERE id = ?`, v);
+    if (r && table === 'exercises' && isSharedCatalogId(String(v))) continue;
     if (!r || (r.user_id !== null && r.user_id !== ctx.userId)) {
       throw badRequest(`Referencia inválida en ${field}`, [{ path: field, message: 'No existe o no pertenece al usuario' }]);
     }

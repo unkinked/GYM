@@ -1,5 +1,11 @@
 # Cambios del contrato
 
+## RC6.5 · 2026-12-23 (compatible, aditivo)
+- Recursos sincronizables `sensation-reports` (músculos sentidos por ejercicio) y `app-feedback` (sugerencias).
+- `shared/logic/load-advisor.ts`: `planLoad` recomienda el peso de la próxima serie o el de inicio, con opciones reales según la escala.
+- `POST /coach/ai/load` (Groq sólo elige entre las opciones de `planLoad`) y `POST /coach/ai/chat` (pregunta abierta). Requieren el permiso `training` de `PUT /coach/ai/consent`, distinto del de `/explain`.
+- Hasta 3 personas por servidor: el código de vinculación pertenece a una persona. La API no cambia para el teléfono.
+
 ## RC6 · TRUE Coach · 2026-12-21 (compatible, aditivo)
 - Lógica pura en `shared/logic/progression.ts`: `planNextSession` (próxima sesión equivalente) y `suggestNextSet` (próxima serie), `COACH_RULES_VERSION = 2`, códigos `CoachCode`, `observedEffort`, `dedupeHistory`, `localExplanation`. `suggestProgression` (v1) no cambia.
 - `ProgressionSet` admite `id?` (deduplicación) y `effortSource?` (`'prefilled'` no cuenta como esfuerzo observado).

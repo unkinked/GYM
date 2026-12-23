@@ -24,7 +24,9 @@ import type {
   Routine,
   RoutineDay,
   RoutineExercise,
+  AppFeedback,
   ScaleCapture,
+  SensationReport,
   TrainingPhase,
   WarmupPlan,
   WarmupSession,
@@ -82,6 +84,8 @@ export class TrueGymDatabase extends Dexie {
   machineSettings!: Table<MachineSetting, string>;
   scaleCaptures!: Table<ScaleCapture, string>;
   progressionDecisions!: Table<ProgressionDecision, string>;
+  sensationReports!: Table<SensationReport, string>;
+  appFeedback!: Table<AppFeedback, string>;
 
   // Tablas locales auxiliares
   syncOutbox!: Table<SyncOutboxItem, string>;
@@ -144,6 +148,12 @@ export class TrueGymDatabase extends Dexie {
       machineSettings: 'id, machineId, exerciseId, deletedAt',
       scaleCaptures: 'id, machineId, weightScaleId, status, deletedAt',
       progressionDecisions: 'id, exerciseId, decidedAt, deletedAt',
+    });
+
+    // Versión 3 (RC6.5): músculos sentidos y sugerencias
+    this.version(3).stores({
+      sensationReports: 'id, workoutId, workoutExerciseId, exerciseId, recordedAt, deletedAt',
+      appFeedback: 'id, sentAt, deletedAt',
     });
   }
 }

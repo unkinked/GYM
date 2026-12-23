@@ -3,16 +3,19 @@ globalThis.window = Object.assign(new EventTarget(), { setTimeout, clearTimeout,
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { db } from '@/persistence/db';
-import { ensureSeededDatabase } from '@/persistence/seedData';
+import { ensureSeededDatabase, installPersonalRoutineTemplate, SEED_IDS } from '@/persistence/seedData';
 import { upsertSynced } from '@/repositories/baseRepo';
 import { catalogRepo } from '@/repositories/catalogRepo';
 import { profileRepo } from '@/repositories/profileRepo';
+import { feedbackRepo, sensationRepo } from '@/repositories/sensationRepo';
+import { routineRepo } from '@/repositories/routineRepo';
 import { workoutRepo } from '@/repositories/workoutRepo';
 import { apiClient } from '@/services/apiClient';
 import { storageService } from '@/services/storageService';
 import { syncEngine } from '@/services/syncEngine';
 import { setup } from '../../../backend/test/helpers';
 import { createPairingCode } from '../../../backend/src/modules/auth';
+import { addPerson, listFeedback, listPeople } from '../../../backend/src/modules/people';
 
 type Pc = Awaited<ReturnType<typeof setup>>;
 const NO_FEELINGS = { energy: null, fatigue: null, difficulty: null, notes: null };
@@ -31,8 +34,8 @@ async function startPc(): Promise<Pc> {
   await storageService.saveSettings({ serverUrl: `${url}/api/v1` });
   return pc;
 }
-async function pair(pc: Pc) {
-  const { code } = createPairingCode(pc.db);
+async function pair(pc: Pc, personId: string | null = null) {
+  const { code } = createPairingCode(pc.db, undefined, 'cli', personId);
   await apiClient.pair({ pairingCode: code, deviceId: await storageService.getDeviceId(), deviceName: 'Teléfono de prueba' });
 }
 async function sync() {
@@ -169,4 +172,51 @@ describe('Sincronización: un error del usuario no bloquea ni pierde datos', () 
     expect((await sync()).message).toMatch(/^Sincronizado \(/);
     expect(pc.db.prepare('SELECT weight_kg FROM body_measurements WHERE id = ?').get(m.id)).toMatchObject({ weight_kg: 72 });
   }, 40_000);
+});
+
+describe('Otra persona en el mismo servidor', () => {
+  it('su teléfono usa las mismas plantillas, no toca los datos del dueño y los recupera al reinstalar', async () => {
+    const pc = await linked();
+    const plan = await installPersonalRoutineTemplate();
+    await profileRepo.saveProfile({ name: 'Dueño', heightCm: 178 } as never);
+    await workoutRepo.startWorkout({ title: 'Del dueño' }).then((w) => workoutRepo.finishWorkout(w.workout.id, NO_FEELINGS));
+    expect((await sync()).message).toMatch(/^Sincronizado \(/);
+    const owner = String(pc.db.prepare('SELECT id FROM users').get()!.id);
+    const count = (user: string) => ['workouts', 'workout_sets', 'routines', 'routine_exercises', 'gyms', 'machines', 'profiles', 'preferences']
+      .map((t) => Number(pc.db.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ? AND deleted_at IS NULL`).get(user)!.n));
+    const before = count(owner);
+
+    const mate = addPerson(pc.db, 'Compañero').id;
+    const url = (await storageService.getSettings()).serverUrl;
+    const newPhone = async () => {
+      await cleanPhone();
+      await storageService.saveSettings({ serverUrl: url });
+      await pair(pc, mate);
+      expect((await sync()).message).toMatch(/^Sincronizado \(/);
+    };
+    await newPhone();
+    expect(await db.workouts.count()).toBe(0);
+    await profileRepo.saveProfile({ name: 'Compañero', heightCm: 165 } as never);
+    await installPersonalRoutineTemplate();
+    const day = (await routineRepo.getRoutineFull(plan.id))!.days.find((d) => d.weekday === 1)!;
+    const w = await workoutRepo.startWorkout({ title: 'Del compañero', routineDayId: day.id, routineExercises: day.exercises, applyRotation: false });
+    const e = w.exercises[0];
+    await workoutRepo.updateSet(e.sets[0].id, { weightValue: 20, weightUnit: 'kg', reps: 10, completed: true });
+    await sensationRepo.save({ workoutId: w.workout.id, workoutExerciseId: e.id, workoutSetId: e.sets[0].id, exerciseId: e.exerciseId, setNumber: 1, quickAnswer: null, zones: [{ region: 'triceps', side: 'both', sensation: 'effort', intensity: 4 }], machineId: null, weightValue: 20, weightUnit: 'kg', reps: 10, weightEntryMode: 'per_hand', rir: null, notes: null });
+    await workoutRepo.finishWorkout(w.workout.id, NO_FEELINGS);
+    await feedbackRepo.send('idea', 'Modo claro', null);
+    expect((await sync()).message).toMatch(/^Sincronizado \(/);
+    expect(await db.syncOutbox.count()).toBe(0);
+    expect(count(owner)).toEqual(before);
+
+    await newPhone();
+    expect((await profileRepo.getProfile())).toMatchObject({ name: 'Compañero', heightCm: 165 });
+    expect((await workoutRepo.listFinishedWorkouts()).map((x) => x.title)).toEqual(['Del compañero']);
+    expect(await sensationRepo.listForWorkout(w.workout.id)).toHaveLength(1);
+    expect((await db.routines.get(SEED_IDS.routinePersonal))?.deletedAt).toBeNull();
+    expect((await db.workouts.get(w.workout.id))?.routineDayId).toBe(day.id);
+    expect(await db.gyms.get(SEED_IDS.gym)).toBeDefined();
+    expect(listPeople(pc.db).map((p) => p.workouts)).toEqual([1, 1]);
+    expect(listFeedback(pc.db)).toMatchObject([{ person: 'Compañero', body: 'Modo claro' }]);
+  }, 60_000);
 });

@@ -5,7 +5,8 @@ import { parseDecimal, parseHeightCm, parseScaleValues, rangeError } from '@/uti
 import { formatRecordValue, recordLabel } from '@/utils/records';
 import { routineTargetsError } from '@/utils/routineTargets';
 import { setCorrection, setLoadText, setStatus } from '@/utils/setDetail';
-import { nextCutPhase } from '@/utils/trainingPhase';
+import { cutGoal } from '@/utils/trainingPhase';
+import type { TrainingPhase } from '@/types/api';
 
 describe('Entradas numéricas', () => {
   it('lee coma o punto decimal y nunca convierte lo ilegible en 0', () => {
@@ -83,9 +84,12 @@ describe('Progreso', () => {
     expect(recordLabel('max_reps')).toBe('Repeticiones máximas');
   });
 
-  it('la próxima definición se calcula desde hoy', () => {
-    expect(nextCutPhase(new Date(2026, 11, 22))).toMatchObject({ startDate: '2027-01-01', previousEndDate: '2026-12-31', name: 'Definición Enero 2027' });
-    expect(nextCutPhase(new Date(2027, 0, 31))).toMatchObject({ startDate: '2027-02-01', previousEndDate: '2027-01-31', name: 'Definición Febrero 2027' });
+  it('la definición depende del peso, no de una fecha', () => {
+    const phase = { type: 'volumen', targetWeightKg: 86 } as TrainingPhase;
+    expect(cutGoal(phase, 70.5)).toMatchObject({ reached: false, text: expect.stringMatching(/faltan 15[.,]5 kg/) });
+    expect(cutGoal(phase, 86)).toMatchObject({ reached: true });
+    expect(cutGoal({ ...phase, targetWeightKg: null }, 70.5)).toBeNull();
+    expect(cutGoal({ ...phase, type: 'definicion' }, 70.5)).toBeNull();
   });
 });
 

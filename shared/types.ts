@@ -109,7 +109,10 @@ export type Resource =
   | 'exercise-ratings'
   | 'machine-settings'
   | 'scale-captures'
-  | 'progression-decisions';
+  | 'progression-decisions'
+  // RC6.5
+  | 'sensation-reports'
+  | 'app-feedback';
 
 // ------------------------------------------------------------------ Base
 export interface SyncBase {
@@ -201,6 +204,28 @@ export interface TrainingPhase extends SyncBase {
   targetWeightKg: number | null;
   notes: string | null;
 }
+
+/** Qué músculos sintió el usuario al terminar un ejercicio (mismo formato que envió la app del otro PC). */
+export interface SensationZone { region: string; side: string; sensation: string; intensity: number }
+export interface SensationReport extends SyncBase {
+  workoutId: UUID;
+  workoutExerciseId: UUID;
+  workoutSetId: UUID | null;
+  exerciseId: UUID;
+  recordedAt: IsoDateTime;
+  setNumber: number | null;
+  quickAnswer: string | null;
+  zones: SensationZone[];
+  machineId: UUID | null;
+  weightValue: number | null;
+  weightUnit: WeightUnit | null;
+  reps: number | null;
+  weightEntryMode: string | null;
+  rir: number | null;
+  notes: string | null;
+}
+/** Sugerencia o problema de una de las personas que prueban la app. */
+export interface AppFeedback extends SyncBase { category: 'idea' | 'problema'; body: string; sentAt: IsoDateTime; appVersion: string | null }
 
 export interface RecoveryLog extends SyncBase {
   date: IsoDate;

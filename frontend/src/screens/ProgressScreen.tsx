@@ -7,7 +7,6 @@ import {
   History,
   Plus,
   Scale,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -49,7 +48,7 @@ import { workoutRepo } from '@/repositories/workoutRepo';
 import { useAppStore } from '@/state/useAppStore';
 import { useConfirm } from '@/components/useConfirm';
 import { latestPerField, readNumberFields, weeklyVolume } from '@/utils/bodyProgress';
-import { nextCutPhase } from '@/utils/trainingPhase';
+import { CutPlanCard } from '@/components/CutPlanCard';
 import { formatDurationSeconds, formatShortDateEs, toIsoDate } from '@/utils/dates';
 import { formatWeight, formatWeightWithUnit } from '@/utils/weights';
 
@@ -382,7 +381,6 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
   };
 
   // Métricas reales para panel de Definición (sin inventar metas)
-  const cutPhase = phases.find((p) => p.type === 'definicion') ?? null;
   const weightsInRange = filteredMeasurements.filter((m) => m.weightKg !== null);
   const startWeight = weightsInRange[0]?.weightKg ?? null;
   const endWeight = weightsInRange[weightsInRange.length - 1]?.weightKg ?? null;
@@ -862,23 +860,7 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
       {/* ---------------- TAB DEFINICIÓN ---------------- */}
       {tab === 'cut' && (
         <div className="space-y-4">
-          <Card hero className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Badge tone="accent">Apartado Definición</Badge>
-              <Sparkles className="h-4 w-4 text-[var(--tg-accent)]" />
-            </div>
-            <h2 className="font-display text-[22px] font-bold uppercase text-[var(--tg-text)]">
-              {cutPhase ? cutPhase.name : 'Definición sin programar'}
-            </h2>
-            <p className="text-[12.5px] text-[var(--tg-text-secondary)] leading-relaxed">
-              Panel de seguimiento real de peso promedio, medidas corporales, retención de fuerza y recuperación. Sin metas médicas ni de pérdida de peso inventadas.
-            </p>
-            {cutPhase && (
-              <div className="text-[12px] font-bold text-[var(--tg-accent)] tabular-nums">
-                Inicio programado: {cutPhase.startDate} {cutPhase.endDate ? `· Fin: ${cutPhase.endDate}` : ''}
-              </div>
-            )}
-          </Card>
+          <CutPlanCard phases={phases} weightKg={measurements.find((m) => m.weightKg !== null)?.weightKg ?? null} onChanged={bumpDataVersion} />
 
           <div className="grid grid-cols-2 gap-2.5">
             <Card>
@@ -1030,7 +1012,7 @@ export const ProgressScreen: React.FC<ProgressScreenProps> = ({ initialTab = 'st
         }
       >
         <div className="space-y-3">
-          <Input label="Nombre de la etapa" placeholder={`Ej. ${nextCutPhase().name}`} value={pName} onChange={(e) => setPName(e.target.value)} />
+          <Input label="Nombre de la etapa" placeholder="Ej. Volumen" value={pName} onChange={(e) => setPName(e.target.value)} />
           <label className="flex flex-col gap-1.5 text-[13px] font-semibold text-[var(--tg-text)]">
             Tipo de etapa
             <select

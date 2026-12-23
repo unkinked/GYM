@@ -61,26 +61,52 @@ it('muestra el plan al terminar y excluye días ligeros del historial normal', a
 });
 import { vi } from 'vitest';
 import { apiClient } from '@/services/apiClient';
-import { CoachAI } from '@/components/TrueCoach';
+import { coachStatus } from '@/services/coachAi';
+import { CoachChat, clearConversation } from '@/components/CoachChat';
 
-it('consulta Groq solo tras consentimiento y petición explícita, y deja retirar permiso', async () => {
+it('entrenador abierto: pide permiso, responde cualquier pregunta y deja retirarlo', async () => {
+  coachStatus.forget();
+  clearConversation();
   const status = vi.spyOn(apiClient,'coachStatus').mockImplementation(async consent => ({
-    enabled:true, configured:true, available:!!consent, consent:!!consent,
+    enabled:true, configured:true, available:!!consent, consent:!!consent, training:!!consent,
   }));
-  const explain = vi.spyOn(apiClient,'explainCoach').mockResolvedValue({source:'ai',explanation:'Texto simulado'});
+  const ask = vi.spyOn(apiClient,'askCoach').mockRejectedValueOnce(new Error('sin red')).mockResolvedValue({answer:'Come algo ligero antes.',fallbackReason:null});
   try {
-    render(<CoachAI advice={{title:'Repetir',why:'Prueba',request:{
-      kind:'next_set',action:'REPEAT',codes:['WITHIN_RANGE'],uncertainty:'low',
-    }}}/>);
-    expect(status).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText(/Consultar disponibilidad/));
-    fireEvent.click(await screen.findByText(/Permitir explicaciones/));
-    const button = await screen.findByText(/Explicar esta sugerencia/);
-    expect(explain).not.toHaveBeenCalled();
-    fireEvent.click(button);
-    expect(await screen.findByText(/Texto simulado/)).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Retirar permiso'));
+    render(<CoachChat open onClose={() => {}} exercise="Sentadilla"/>);
+    fireEvent.click(await screen.findByText('Permitir y empezar'));
+    const box = await screen.findByLabelText('Tu pregunta');
+    fireEvent.change(box,{target:{value:'¿Qué como antes de entrenar?'}});
+    fireEvent.click(screen.getByText('Enviar'));
+    // Si falla, la pregunta no se pierde
+    expect(await screen.findByText(/No se pudo hablar con el PC/)).toBeInTheDocument();
+    expect(box).toHaveValue('¿Qué como antes de entrenar?');
+    fireEvent.click(screen.getByText('Enviar'));
+    expect(await screen.findByText('Come algo ligero antes.')).toBeInTheDocument();
+    expect(ask).toHaveBeenLastCalledWith([{role:'user',content:'¿Qué como antes de entrenar?'}],'Sentadilla');
+    fireEvent.click(screen.getByText('Retirar permiso de Groq'));
     expect(await screen.findByText('Permiso retirado.')).toBeInTheDocument();
     expect(status).toHaveBeenLastCalledWith(false);
-  } finally { vi.restoreAllMocks(); }
+  } finally { vi.restoreAllMocks(); coachStatus.forget(); clearConversation(); }
+});
+
+it('tras cada serie muestra la recomendación de Groq y, sin él, la del teléfono', async () => {
+  const full = await monday();
+  const entry = full.exercises[0];
+  await workoutRepo.updateSet(entry.sets[0].id,{weightValue:24,weightUnit:'kg',reps:20,rir:4,completed:true});
+  const now = (await workoutRepo.getActiveWorkout())!;
+  coachStatus.forget();
+  const off = vi.spyOn(apiClient,'coachStatus').mockRejectedValue(new Error('PC apagado'));
+  const first = render(<LiveCoach w={now.workout} entry={now.exercises[0]} exerciseName="Press" />);
+  expect(await screen.findByText('Sube el peso')).toBeInTheDocument();
+  expect(screen.getByText(/26 kg por mano/)).toBeInTheDocument();
+  expect(await screen.findByText('Calculado en el teléfono')).toBeInTheDocument();
+  first.unmount();
+  off.mockResolvedValue({enabled:true,configured:true,consent:true,training:true,available:true});
+  coachStatus.forget();
+  vi.spyOn(apiClient,'recommendLoad').mockResolvedValue({source:'ai',fallbackReason:null,advice:{move:'mantener',weightValue:24,weightUnit:'kg',reps:12,reason:'Consolida este peso.',approx:false}});
+  render(<LiveCoach w={now.workout} entry={now.exercises[0]} exerciseName="Press" />);
+  expect(await screen.findByText('Recomendado por Groq',undefined,{timeout:4000})).toBeInTheDocument();
+  expect(screen.getByText('Consolida este peso.')).toBeInTheDocument();
+  vi.restoreAllMocks();
+  coachStatus.forget();
 });

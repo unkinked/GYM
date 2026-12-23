@@ -1,5 +1,6 @@
 import React from 'react';
 import { useAppStore } from '@/state/useAppStore';
+import { useKeyboardClass } from '@/utils/useKeyboardClass';
 import { BottomNav } from './BottomNav';
 import { ActiveWorkoutBanner } from './ActiveWorkoutBanner';
 import { RestTimerOverlay } from '@/components/RestTimerOverlay';
@@ -26,6 +27,7 @@ import { DownloadsStorageScreen } from '@/screens/DownloadsStorageScreen';
 
 export const AppRouter: React.FC = () => {
   const { activeTab, subView } = useAppStore();
+  useKeyboardClass();
 
   const renderContent = () => {
     switch (subView.type) {

@@ -7,6 +7,8 @@ import { MotionConfig } from 'motion/react';
 import { BrandLogo } from '@/design-system/BrandLogo';
 import { AppRouter } from '@/navigation/AppRouter';
 import { OnboardingScreen } from '@/screens/OnboardingScreen';
+import { syncEngine } from '@/services/syncEngine';
+import { syncTrainingService, trainingNotice } from '@/services/background';
 import { useAppStore } from '@/state/useAppStore';
 import { useWorkoutStore } from '@/state/useWorkoutStore';
 import { closeTopOverlay } from '@/utils/overlays';
@@ -57,6 +59,25 @@ export const App: React.FC = () => {
       mounted = false;
     };
   }, [bootstrap, hydrateActiveSession]);
+
+  // Segundo plano: servicio de Android durante el entrenamiento y sincronización al salir y al volver
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const refresh = (force = false) => {
+      const { activeWorkout, restTimer } = useWorkoutStore.getState();
+      void syncTrainingService(trainingNotice(activeWorkout?.workout ?? null, restTimer), force);
+    };
+    refresh();
+    const unsubscribe = useWorkoutStore.subscribe(() => refresh());
+    const listener = CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) refresh(true);
+      syncEngine.scheduleAutoSync(0);
+    });
+    return () => {
+      unsubscribe();
+      void listener.then((h) => h.remove());
+    };
+  }, []);
 
   // Botón físico Atrás de Android
   useEffect(() => {

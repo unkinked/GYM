@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  BatteryCharging,
   BookOpen,
   Building2,
   ChevronRight,
@@ -18,6 +19,7 @@ import { BottomSheet } from '@/design-system/BottomSheet';
 import { Button } from '@/design-system/Button';
 import { Card } from '@/design-system/Card';
 import { Input } from '@/design-system/Input';
+import { BackgroundSheet } from '@/components/BackgroundSheet';
 import { SyncBadge } from '@/components/SyncBadge';
 import { profileRepo } from '@/repositories/profileRepo';
 import { useAppStore } from '@/state/useAppStore';
@@ -27,6 +29,7 @@ export const ProfileScreen: React.FC = () => {
   const { profile, refreshProfile, pushSubView, showToast } = useAppStore();
 
   const [editOpen, setEditOpen] = useState(false);
+  const [backgroundOpen, setBackgroundOpen] = useState(false);
   const [name, setName] = useState(profile?.name ?? '');
   const [heightCm, setHeightCm] = useState(profile?.heightCm ? String(profile.heightCm) : '');
   const [goal, setGoal] = useState<NonNullable<Profile['goal']>>(profile?.goal ?? 'hipertrofia');
@@ -151,6 +154,12 @@ export const ProfileScreen: React.FC = () => {
             sub: 'Vincular por QR, estado LAN, historial Hevy y conflictos',
             onClick: () => pushSubView({ type: 'sync-settings' }),
           },
+          {
+            icon: <BatteryCharging className="h-4 w-4 text-[#91D632]" />,
+            title: 'Segundo plano y avisos',
+            sub: 'Batería, notificaciones y aviso de fin de descanso',
+            onClick: () => setBackgroundOpen(true),
+          },
         ].map((row) => (
           <button
             key={row.title}
@@ -171,6 +180,8 @@ export const ProfileScreen: React.FC = () => {
           </button>
         ))}
       </Card>
+
+      <BackgroundSheet open={backgroundOpen} onClose={() => setBackgroundOpen(false)} />
 
       <BottomSheet
         open={editOpen}

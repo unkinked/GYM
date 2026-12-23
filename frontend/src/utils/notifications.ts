@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
+import { TrueGymBackground } from '@/services/background';
 
 const REST_NOTIFICATION_ID = 41001;
 
@@ -26,6 +27,7 @@ export async function ensureNotificationPermission(): Promise<boolean> {
 export async function scheduleRestEndNotification(
   targetEndMs: number,
   exerciseName: string,
+  alert: { sound: boolean; vibration: boolean } = { sound: true, vibration: true },
 ): Promise<void> {
   try {
     if (!Capacitor.isNativePlatform()) return;
@@ -34,11 +36,13 @@ export async function scheduleRestEndNotification(
 
     await LocalNotifications.cancel({ notifications: [{ id: REST_NOTIFICATION_ID }] });
     if (targetEndMs <= Date.now()) return;
+    const channel = await TrueGymBackground.restChannel(alert).catch(() => null);
 
     await LocalNotifications.schedule({
       notifications: [
         {
           id: REST_NOTIFICATION_ID,
+          ...(channel ? { channelId: channel.id } : {}),
           title: 'Descanso completado · TRUE Gym',
           body: `Listo para la siguiente serie de ${exerciseName}.`,
           schedule: { at: new Date(targetEndMs), allowWhileIdle: true },

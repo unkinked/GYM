@@ -73,6 +73,9 @@ interface WorkoutStoreState {
   handleRestTimerExpired: () => Promise<void>;
 }
 
+const scheduleRestAlert = (t: RestTimerState) =>
+  scheduleRestEndNotification(t.targetEndMs, t.exerciseName, { sound: t.soundEnabled, vibration: t.vibrationEnabled });
+
 export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
   activeWorkout: null,
   currentExerciseIndex: 0,
@@ -465,7 +468,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
     };
     set({ restTimer: timer });
     await storageService.saveRestTimer(timer);
-    await scheduleRestEndNotification(targetEndMs, exerciseName);
+    await scheduleRestAlert(timer);
   },
 
   pauseRestTimer: async () => {
@@ -496,7 +499,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
     };
     set({ restTimer: updated });
     await storageService.saveRestTimer(updated);
-    await scheduleRestEndNotification(nextEnd, updated.exerciseName);
+    await scheduleRestAlert(updated);
     await hapticLight();
   },
 
@@ -525,7 +528,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
     };
     set({ restTimer: updated });
     await storageService.saveRestTimer(updated);
-    await scheduleRestEndNotification(nextEnd, updated.exerciseName);
+    await scheduleRestAlert(updated);
     await hapticLight();
   },
 
@@ -559,6 +562,7 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
     set({ restTimer: updated });
     await storageService.saveRestTimer(updated);
     await storageService.saveSettings({ soundEnabled: updated.soundEnabled });
+    if (!updated.paused) await scheduleRestAlert(updated);
   },
 
   toggleRestVibration: async () => {
@@ -568,18 +572,24 @@ export const useWorkoutStore = create<WorkoutStoreState>((set, get) => ({
     set({ restTimer: updated });
     await storageService.saveRestTimer(updated);
     await storageService.saveSettings({ vibrationEnabled: updated.vibrationEnabled });
+    if (!updated.paused) await scheduleRestAlert(updated);
   },
 
   handleRestTimerExpired: async () => {
     const current = get().restTimer;
     if (!current) return;
-    if (current.soundEnabled) playRestCompleteBeep();
-    if (current.vibrationEnabled) await hapticTimerDone();
+    // Con la app fuera de pantalla avisa la notificación; quitarla aquí la callaría
+    const hidden = document.visibilityState === 'hidden';
+    const late = Date.now() - current.targetEndMs > 3000;
+    if (!hidden && !late) {
+      if (current.soundEnabled) playRestCompleteBeep();
+      if (current.vibrationEnabled) await hapticTimerDone();
+    }
     set((s) => ({
       restTimer: null,
       restAccumulatedSeconds: s.restAccumulatedSeconds + current.totalSeconds,
     }));
     await storageService.saveRestTimer(null);
-    await cancelRestEndNotification();
+    if (!hidden) await cancelRestEndNotification();
   },
 }));

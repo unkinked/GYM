@@ -515,7 +515,7 @@ export const HomeScreen: React.FC = () => {
           </div>
           <div>
             <div className="font-display text-[19px] font-bold text-[var(--tg-text)] leading-tight tabular-nums">
-              {sessionsThisWeek === 0 ? 'Sin sesiones' : `${sessionsThisWeek} hechas`}
+              {sessionsThisWeek === 0 ? 'Sin sesiones' : `${sessionsThisWeek} ${sessionsThisWeek === 1 ? 'hecha' : 'hechas'}`}
             </div>
             <span className="text-[11px] font-semibold text-[var(--tg-accent)] mt-0.5 block">
               Ver mapa muscular →

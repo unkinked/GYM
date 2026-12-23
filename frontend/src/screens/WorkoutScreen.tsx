@@ -21,8 +21,9 @@ import {
   Trash2,
   Undo2,
   X,
+  CheckCircle2,
 } from 'lucide-react';
-import type { Equipment, Exercise, Muscle, RoutineExercise, SetType, WorkoutSet } from '@/types/api';
+import type { Equipment, Exercise, Muscle, RoutineExercise, SetType, Workout, WorkoutSet } from '@/types/api';
 import { Badge } from '@/design-system/Badge';
 import { BottomSheet } from '@/design-system/BottomSheet';
 import { Button } from '@/design-system/Button';
@@ -38,6 +39,7 @@ import { WeightPickerSheet, type WeightSelectionResult } from '@/components/Weig
 import { catalogRepo } from '@/repositories/catalogRepo';
 import { routineRepo, type RoutineFull } from '@/repositories/routineRepo';
 import { workoutRepo } from '@/repositories/workoutRepo';
+import { finishedSessionFor } from '@/services/weekSessions';
 import { useAppStore } from '@/state/useAppStore';
 import { useWorkoutStore } from '@/state/useWorkoutStore';
 import { useDraft } from '@/utils/useDraft';
@@ -113,6 +115,14 @@ export const WorkoutScreen: React.FC = () => {
   const [routineExMap, setRoutineExMap] = useState<Map<string, RoutineExercise>>(new Map());
   const [prevSetsMap, setPrevSetsMap] = useState<Map<string, WorkoutSet[]>>(new Map());
   const [machineSetupHint, setMachineSetupHint] = useState<string>('');
+  const [finished, setFinished] = useState<Workout[]>([]);
+  const dataVersion = useAppStore((s) => s.dataVersion);
+
+  useEffect(() => {
+    let mounted = true;
+    void workoutRepo.listFinishedWorkouts().then((list) => { if (mounted) setFinished(list); });
+    return () => { mounted = false; };
+  }, [dataVersion, activeWorkout?.workout.id]);
 
   // Sheets y diálogos
   const [weightPickerCtx, setWeightPickerCtx] = useState<{ set: WorkoutSet; ex: Exercise } | null>(null);
@@ -238,6 +248,10 @@ export const WorkoutScreen: React.FC = () => {
     const todayWeekday = getIsoWeekday();
     const todayDay = routineFull?.days.find((d) => d.weekday === todayWeekday) ?? null;
 
+    const doneFor = (day: { id: string; weekday: number | null }) =>
+      finishedSessionFor(day, routineFull?.days ?? [], finished);
+    const todayDone = todayDay ? doneFor(todayDay) : null;
+
     const launchWithPrep = (
       title: string,
       routineDayId: string | null,
@@ -277,13 +291,25 @@ export const WorkoutScreen: React.FC = () => {
 
         {todayDay && todayDay.intensity !== 'rest' && (
           <Card hero padding="lg">
-            <Badge tone="accent">Recomendado hoy · {WEEKDAYS_ES[todayWeekday - 1]}</Badge>
+            <Badge tone={todayDone ? 'success' : 'accent'}>
+              {todayDone ? 'Hecho' : 'Recomendado hoy'} · {WEEKDAYS_ES[todayWeekday - 1]}
+            </Badge>
             <h2 className="font-display text-[23px] font-bold uppercase text-[var(--tg-text)] mt-2">
               {todayDay.name}
             </h2>
             <p className="text-[12px] text-[var(--tg-text-secondary)] mt-1">
               {todayDay.exercises.filter((e) => e.isActive).length} ejercicios activos programados
             </p>
+            {todayDone ? (
+              <Button
+                size="lg"
+                fullWidth
+                className="mt-4"
+                onClick={() => pushSubView({ type: 'workout-detail', workoutId: todayDone.id })}
+              >
+                <span>Ver entrenamiento</span>
+              </Button>
+            ) : (
             <div className="grid grid-cols-1 gap-2 mt-4">
               <Button
                 size="lg"
@@ -309,6 +335,7 @@ export const WorkoutScreen: React.FC = () => {
                 <span>Con calentamiento guiado (5–10 min)</span>
               </Button>
             </div>
+            )}
           </Card>
         )}
 
@@ -332,12 +359,15 @@ export const WorkoutScreen: React.FC = () => {
               .filter((d) => d.intensity !== 'rest')
               .map((day) => {
                 const count = day.exercises.filter((e) => e.isActive).length;
+                const done = doneFor(day);
                 return (
                   <Card
                     key={day.id}
                     interactive
                     padding="sm"
-                    onClick={() => launchWithPrep(day.name, day.id, day.exercises)}
+                    onClick={() => done
+                      ? pushSubView({ type: 'workout-detail', workoutId: done.id })
+                      : launchWithPrep(day.name, day.id, day.exercises)}
                     className="flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
@@ -348,11 +378,11 @@ export const WorkoutScreen: React.FC = () => {
                         {day.name}
                       </div>
                       <div className="text-[11px] text-[var(--tg-text-secondary)]">
-                        {count} ejercicios activos
+                        {done ? 'Hecho esta semana · Ver entrenamiento' : `${count} ejercicios activos`}
                       </div>
                     </div>
                     <div className="h-9 w-9 rounded-[11px] bg-[var(--tg-accent-soft)] text-[var(--tg-accent)] flex items-center justify-center shrink-0">
-                      <Play className="h-4 w-4 fill-current" />
+                      {done ? <CheckCircle2 className="h-4 w-4" /> : <Play className="h-4 w-4 fill-current" />}
                     </div>
                   </Card>
                 );

@@ -57,6 +57,7 @@ import {
   toIsoDate,
   WEEKDAYS_ES,
 } from '@/utils/dates';
+import { finishedSessionFor } from '@/services/weekSessions';
 import { formatRecordValue, recordLabel } from '@/utils/records';
 import { formatWeight, formatWeightWithUnit, fromKg } from '@/utils/weights';
 
@@ -190,8 +191,12 @@ export const HomeScreen: React.FC = () => {
     return Math.round(avgSec / 60);
   }, [workouts, selectedDay]);
 
-  const completedTodayWorkout = trainedByDate.get(todayIso) ?? null;
   const isViewingToday = selectedWeekday === todayWeekday;
+  const selectedDate = weekDates.find((d) => d.weekday === selectedWeekday)?.isoDate ?? todayIso;
+  // Un día ya entrenado no se vuelve a iniciar desde aquí: se ofrece ver lo que se hizo
+  const completedWorkout = selectedDay && routineFull && selectedDay.weekday === selectedWeekday
+    ? finishedSessionFor(selectedDay, routineFull.days, workouts)
+    : trainedByDate.get(selectedDate) ?? null;
   const isRestDay = selectedDay?.intensity === 'rest';
   const isLightDay = selectedDay?.intensity === 'light';
   const isOptionalDay = selectedDay?.intensity === 'optional';
@@ -209,6 +214,10 @@ export const HomeScreen: React.FC = () => {
   const handleLaunchWorkout = () => {
     if (activeWorkout) {
       setTab('train');
+      return;
+    }
+    if (completedWorkout) {
+      pushSubView({ type: 'workout-detail', workoutId: completedWorkout.id });
       return;
     }
     pushSubView({
@@ -345,13 +354,13 @@ export const HomeScreen: React.FC = () => {
                 <span className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-[var(--tg-accent)]">
                   {activeWorkout
                     ? 'EN PROGRESO'
-                    : isViewingToday && completedTodayWorkout
+                    : isViewingToday && completedWorkout
                       ? 'COMPLETADO HOY'
                       : selectedDayLabel.toUpperCase()}
                 </span>
                 {isLightDay && !activeWorkout && <Badge tone="warning">Ligero</Badge>}
                 {isOptionalDay && !activeWorkout && <Badge tone="info">Opcional</Badge>}
-                {isViewingToday && completedTodayWorkout && !activeWorkout && (
+                {completedWorkout && !activeWorkout && (
                   <Badge tone="success">
                     <CheckCircle2 className="h-3 w-3" />
                     Hecho
@@ -427,12 +436,14 @@ export const HomeScreen: React.FC = () => {
 
           <div className="mt-4">
             <Button size="lg" fullWidth onClick={handleLaunchWorkout}>
-              <Play className="h-4 w-4 fill-current" />
+              {completedWorkout && !activeWorkout
+                ? <CheckCircle2 className="h-4 w-4" />
+                : <Play className="h-4 w-4 fill-current" />}
               <span className="tracking-[0.04em] uppercase text-[14px]">
                 {activeWorkout
                   ? 'Reanudar entrenamiento'
-                  : isViewingToday && completedTodayWorkout
-                    ? 'Iniciar otra sesión'
+                  : completedWorkout
+                    ? 'Ver entrenamiento'
                     : 'Comenzar entrenamiento'}
               </span>
             </Button>

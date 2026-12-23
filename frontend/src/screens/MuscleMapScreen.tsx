@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Calendar, ChevronRight, Clock, Dumbbell, Star } from 'lucide-react';
+import { ArrowLeft, Calendar, ChevronRight, Clock, Dumbbell, Star, X } from 'lucide-react';
 import type { Exercise, ExerciseClassification, Muscle } from '@/types/api';
 import { Badge } from '@/design-system/Badge';
 import { Card } from '@/design-system/Card';
@@ -23,17 +23,22 @@ import { formatShortDateEs, WEEKDAYS_ES } from '@/utils/dates';
 
 interface MuscleMapScreenProps {
   initialMuscleSlug?: string;
+  /** Selección que se recupera al volver de la ficha de un ejercicio. */
+  initialRegions?: string[];
 }
 
 export const MuscleMapScreen: React.FC<MuscleMapScreenProps> = ({
-  initialMuscleSlug = 'pecho',
+  initialMuscleSlug,
+  initialRegions,
 }) => {
   const { popSubView, pushSubView } = useAppStore();
-  const initialRegion = resolveSlugsToRegions([initialMuscleSlug])[0] ?? 'pectoral_mayor';
 
-  const [selectedRegion, setSelectedRegion] = useState<AnatomyRegionId>(initialRegion);
+  const [selectedRegions, setSelectedRegions] = useState<AnatomyRegionId[]>(() => {
+    if (initialRegions) return initialRegions.filter((r): r is AnatomyRegionId => ANATOMY_REGION_BY_ID.has(r as AnatomyRegionId));
+    return initialMuscleSlug ? resolveSlugsToRegions([initialMuscleSlug]).slice(0, 1) : [];
+  });
   const [orientation, setOrientation] = useState<BodyOrientation>(() =>
-    pickPreferredOrientation([initialMuscleSlug]),
+    pickPreferredOrientation(initialRegions?.slice(-1) ?? [initialMuscleSlug ?? 'pecho']),
   );
   const [sheetOpen, setSheetOpen] = useState(false);
 
@@ -42,7 +47,7 @@ export const MuscleMapScreen: React.FC<MuscleMapScreenProps> = ({
   const [routineFull, setRoutineFull] = useState<RoutineFull | null>(null);
   const [prefMap, setPrefMap] = useState<Map<string, ExerciseClassification>>(new Map());
   const [statsBySlug, setStatsBySlug] = useState<
-    Map<string, { weeklySets: number; lastTrainedIso: string | null; totalSessions: number }>
+    Map<string, { weeklySets: number; lastMs: number; sessions: Set<string> }>
   >(new Map());
 
   useEffect(() => {
@@ -92,18 +97,7 @@ export const MuscleMapScreen: React.FC<MuscleMapScreenProps> = ({
         agg.set(slug, curr);
       }
 
-      const finalMap = new Map<
-        string,
-        { weeklySets: number; lastTrainedIso: string | null; totalSessions: number }
-      >();
-      agg.forEach((v, k) => {
-        finalMap.set(k, {
-          weeklySets: v.weeklySets,
-          lastTrainedIso: v.lastMs > 0 ? new Date(v.lastMs).toISOString() : null,
-          totalSessions: v.sessions.size,
-        });
-      });
-      setStatsBySlug(finalMap);
+      setStatsBySlug(agg);
     };
     void load();
   }, []);
@@ -116,10 +110,10 @@ export const MuscleMapScreen: React.FC<MuscleMapScreenProps> = ({
     [statsBySlug],
   );
 
-  const selectedDef = ANATOMY_REGION_BY_ID.get(selectedRegion);
+  const selectedDefs = selectedRegions.map((r) => ANATOMY_REGION_BY_ID.get(r)).filter((d) => d !== undefined);
   const matchingCatalogSlugs = useMemo(
-    () => new Set(regionToCatalogSlugs(selectedRegion)),
-    [selectedRegion],
+    () => new Set(selectedRegions.flatMap(regionToCatalogSlugs)),
+    [selectedRegions],
   );
 
   const matchingMuscleIds = useMemo(
@@ -150,29 +144,31 @@ export const MuscleMapScreen: React.FC<MuscleMapScreenProps> = ({
 
   const currentStats: MuscleRegionStats = useMemo(() => {
     let weeklySets = 0;
-    let totalSessions = 0;
+    // Una sesión que trabajó varios de los músculos elegidos cuenta una sola vez
+    const sessions = new Set<string>();
     let lastMs = 0;
     matchingCatalogSlugs.forEach((slug) => {
       const st = statsBySlug.get(slug);
       if (!st) return;
       weeklySets += st.weeklySets;
-      totalSessions = Math.max(totalSessions, st.totalSessions);
-      if (st.lastTrainedIso) {
-        const ms = new Date(st.lastTrainedIso).getTime();
-        if (ms > lastMs) lastMs = ms;
-      }
+      st.sessions.forEach((id) => sessions.add(id));
+      lastMs = Math.max(lastMs, st.lastMs);
     });
     return {
       weeklySets,
       lastTrainedIso: lastMs > 0 ? new Date(lastMs).toISOString() : null,
-      totalSessions,
+      totalSessions: sessions.size,
       nextRoutineLabel,
     };
   }, [matchingCatalogSlugs, statsBySlug, nextRoutineLabel]);
 
-  const handleSelectRegion = (regionId: AnatomyRegionId) => {
-    setSelectedRegion(regionId);
-    setSheetOpen(true);
+  const toggleRegion = (regionId: AnatomyRegionId) =>
+    setSelectedRegions((prev) => (prev.includes(regionId) ? prev.filter((r) => r !== regionId) : [...prev, regionId]));
+
+  const openExercise = (exerciseId: string) => {
+    // Al volver de la ficha se conserva la combinación elegida
+    useAppStore.setState({ subView: { type: 'muscle-map', initialRegions: selectedRegions } });
+    pushSubView({ type: 'exercise-library', initialExerciseId: exerciseId, initialMuscleIds: [...matchingMuscleIds] });
   };
 
   return (
@@ -191,7 +187,7 @@ export const MuscleMapScreen: React.FC<MuscleMapScreenProps> = ({
             Mapa muscular anatómico
           </h1>
           <p className="text-[11px] text-[var(--tg-text-secondary)]">
-            Toca una región o usa los chips para consultar datos reales
+            Toca uno o varios músculos para combinarlos; vuelve a tocar para quitar
           </p>
         </div>
       </header>
@@ -199,10 +195,10 @@ export const MuscleMapScreen: React.FC<MuscleMapScreenProps> = ({
       <Card padding="md" className="space-y-3">
         <MuscleMap
           primarySlugs={trainedThisWeekSlugs}
-          selectedRegion={selectedRegion}
+          selectedRegions={selectedRegions}
           orientation={orientation}
           onOrientationChange={setOrientation}
-          onSelectRegion={handleSelectRegion}
+          onSelectRegion={toggleRegion}
           showSide
           showQuickChips
           heightClass="h-[365px]"
@@ -225,83 +221,111 @@ export const MuscleMapScreen: React.FC<MuscleMapScreenProps> = ({
       </Card>
 
       {/* Resumen visible debajo del mapa + botón para abrir ficha completa */}
-      <Card accent className="space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <span className="text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--tg-accent)]">
-              Región activa
-            </span>
-            <h2 className="font-display text-[20px] font-bold text-[var(--tg-text)]">
-              {selectedDef?.name ?? selectedRegion}
-            </h2>
+      {selectedDefs.length === 0 ? (
+        <Card className="text-center text-[13px] text-[var(--tg-text-secondary)]">
+          Elige uno o varios músculos en el cuerpo o en los botones para ver sus series y ejercicios.
+        </Card>
+      ) : (
+        <Card accent className="space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[var(--tg-accent)]">
+                {selectedDefs.length > 1 ? `${selectedDefs.length} músculos elegidos` : 'Músculo elegido'}
+              </span>
+              <h2 className="font-display text-[20px] font-bold text-[var(--tg-text)]">
+                {selectedDefs.length === 1 ? selectedDefs[0].name : 'Selección combinada'}
+              </h2>
+            </div>
+            <Badge tone={currentStats.weeklySets > 0 ? 'accent' : 'neutral'}>
+              {currentStats.weeklySets} series (7d)
+            </Badge>
           </div>
-          <Badge tone={currentStats.weeklySets > 0 ? 'accent' : 'neutral'}>
-            {currentStats.weeklySets} series (7d)
-          </Badge>
-        </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="rounded-[12px] bg-[var(--tg-surface-2)] p-3">
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--tg-text-secondary)]">
-              <Calendar className="h-3.5 w-3.5 text-[#4C8DFF]" />
-              <span>Última sesión</span>
-            </div>
-            <div className="text-[15px] font-bold text-[var(--tg-text)] mt-1 tabular-nums">
-              {currentStats.lastTrainedIso
-                ? formatShortDateEs(currentStats.lastTrainedIso)
-                : 'Sin sesiones'}
-            </div>
-          </div>
-          <div className="rounded-[12px] bg-[var(--tg-surface-2)] p-3">
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--tg-text-secondary)]">
-              <Dumbbell className="h-3.5 w-3.5 text-[var(--tg-accent)]" />
-              <span>Sesiones totales</span>
-            </div>
-            <div className="text-[15px] font-bold text-[var(--tg-text)] mt-1 tabular-nums">
-              {currentStats.totalSessions}
-            </div>
-          </div>
-        </div>
-
-        {nextRoutineLabel && (
-          <div className="flex items-center gap-2 rounded-[11px] bg-[var(--tg-surface-2)] px-3 py-2 text-[12px]">
-            <Clock className="h-3.5 w-3.5 text-[#4C8DFF] shrink-0" />
-            <span className="text-[var(--tg-text-secondary)]">Próxima rutina:</span>
-            <span className="font-bold text-[var(--tg-text)] truncate">{nextRoutineLabel}</span>
-          </div>
-        )}
-
-        {favoriteExercises.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {favoriteExercises.map((ex) => (
-              <Badge key={ex.id} tone="accent">
-                <Star className="h-3 w-3 fill-current" />
-                {ex.name}
-              </Badge>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {selectedDefs.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                aria-label={`Quitar ${d.name}`}
+                onClick={() => toggleRegion(d.id)}
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--tg-accent-soft)] border border-[var(--tg-accent-border)] px-2.5 py-1 text-[11.5px] font-bold text-[var(--tg-accent)] cursor-pointer"
+              >
+                {d.shortName}
+                <X className="h-3 w-3" />
+              </button>
             ))}
+            {selectedDefs.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setSelectedRegions([])}
+                className="px-2 py-1 text-[11.5px] font-bold text-[var(--tg-text-secondary)] cursor-pointer"
+              >
+                Quitar todos
+              </button>
+            )}
           </div>
-        )}
 
-        <button
-          type="button"
-          onClick={() => setSheetOpen(true)}
-          className="w-full flex items-center justify-between rounded-[12px] bg-[var(--tg-surface-2)] border border-[var(--tg-border)] px-3.5 py-2.5 text-[12.5px] font-bold text-[var(--tg-text)] cursor-pointer hover:bg-[var(--tg-surface-3)]"
-        >
-          <span>Ver ejercicios asociados ({muscleExercises.length})</span>
-          <ChevronRight className="h-4 w-4 text-[var(--tg-accent)]" />
-        </button>
-      </Card>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="rounded-[12px] bg-[var(--tg-surface-2)] p-3">
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--tg-text-secondary)]">
+                <Calendar className="h-3.5 w-3.5 text-[#4C8DFF]" />
+                <span>Última sesión</span>
+              </div>
+              <div className="text-[15px] font-bold text-[var(--tg-text)] mt-1 tabular-nums">
+                {currentStats.lastTrainedIso
+                  ? formatShortDateEs(currentStats.lastTrainedIso)
+                  : 'Sin sesiones'}
+              </div>
+            </div>
+            <div className="rounded-[12px] bg-[var(--tg-surface-2)] p-3">
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--tg-text-secondary)]">
+                <Dumbbell className="h-3.5 w-3.5 text-[var(--tg-accent)]" />
+                <span>Sesiones totales</span>
+              </div>
+              <div className="text-[15px] font-bold text-[var(--tg-text)] mt-1 tabular-nums">
+                {currentStats.totalSessions}
+              </div>
+            </div>
+          </div>
+
+          {nextRoutineLabel && (
+            <div className="flex items-center gap-2 rounded-[11px] bg-[var(--tg-surface-2)] px-3 py-2 text-[12px]">
+              <Clock className="h-3.5 w-3.5 text-[#4C8DFF] shrink-0" />
+              <span className="text-[var(--tg-text-secondary)]">Próxima rutina:</span>
+              <span className="font-bold text-[var(--tg-text)] truncate">{nextRoutineLabel}</span>
+            </div>
+          )}
+
+          {favoriteExercises.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {favoriteExercises.map((ex) => (
+                <Badge key={ex.id} tone="accent">
+                  <Star className="h-3 w-3 fill-current" />
+                  {ex.name}
+                </Badge>
+              ))}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSheetOpen(true)}
+            className="w-full flex items-center justify-between rounded-[12px] bg-[var(--tg-surface-2)] border border-[var(--tg-border)] px-3.5 py-2.5 text-[12.5px] font-bold text-[var(--tg-text)] cursor-pointer hover:bg-[var(--tg-surface-3)]"
+          >
+            <span>Ver ejercicios asociados ({muscleExercises.length})</span>
+            <ChevronRight className="h-4 w-4 text-[var(--tg-accent)]" />
+          </button>
+        </Card>
+      )}
 
       <MuscleInformationSheet
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
-        regionId={selectedRegion}
+        regionIds={selectedRegions}
         stats={currentStats}
         exercises={muscleExercises}
         favorites={favoriteExercises}
-        onOpenExercise={() => {
-          pushSubView({ type: 'exercise-library' });
-        }}
+        onOpenExercise={(ex) => openExercise(ex.id)}
       />
     </div>
   );

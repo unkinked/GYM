@@ -22,6 +22,8 @@ export interface AnatomyViewerProps {
   stabilizerSlugs?: string[];
   /** Región seleccionada actualmente. */
   selectedRegion?: AnatomyRegionId | null;
+  /** Varias regiones seleccionadas a la vez; tiene prioridad sobre `selectedRegion`. */
+  selectedRegions?: AnatomyRegionId[];
   /** Orientación controlada opcional. */
   orientation?: BodyOrientation;
   onOrientationChange?: (o: BodyOrientation) => void;
@@ -47,7 +49,8 @@ export const AnatomyViewer: React.FC<AnatomyViewerProps> = ({
   primarySlugs = [],
   secondarySlugs = [],
   stabilizerSlugs = [],
-  selectedRegion = null,
+  selectedRegion: singleRegion = null,
+  selectedRegions: manyRegions,
   orientation: controlledOrientation,
   onOrientationChange,
   onSelectRegion,
@@ -63,6 +66,9 @@ export const AnatomyViewer: React.FC<AnatomyViewerProps> = ({
   const autoOrient = useMemo(() => pickPreferredOrientation(primarySlugs), [primarySlugs]);
   const [internalOrientation, setInternalOrientation] = useState<BodyOrientation>(autoOrient);
   const [zoom, setZoom] = useState<number>(1);
+
+  const selectedRegions = manyRegions ?? (singleRegion ? [singleRegion] : []);
+  const selectedRegion = selectedRegions[selectedRegions.length - 1] ?? null;
 
   const orientation = controlledOrientation ?? internalOrientation;
   const setOrientation = (next: BodyOrientation) => {
@@ -180,12 +186,12 @@ export const AnatomyViewer: React.FC<AnatomyViewerProps> = ({
             primaryRegions={primaryRegions}
             secondaryRegions={secondaryRegions}
             stabilizerRegions={stabilizerRegions}
-            selectedRegion={selectedRegion}
+            selectedRegions={selectedRegions}
           />
 
           <MuscleRegion
             orientation={orientation}
-            selectedRegion={selectedRegion}
+            selectedRegions={selectedRegions}
             interactive={interactive}
             onSelectRegion={onSelectRegion}
           />

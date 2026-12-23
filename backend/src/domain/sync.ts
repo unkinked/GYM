@@ -7,8 +7,8 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { all, get, run, transaction } from '../db/database.js';
-import { ENTITIES, entityFor, type EntitySpec } from '../db/entities.js';
-import { type Ctx, create, serialize, softDelete, update } from '../db/repository.js';
+import { ENTITIES, entityFor, writeSchema, type EntitySpec } from '../db/entities.js';
+import { type Ctx, create, lacksRequiredParent, serialize, softDelete, update, withMissingRefs } from '../db/repository.js';
 import { AppError, badRequest, notFound } from '../lib/errors.js';
 import { nowIso, uuid } from '../lib/util.js';
 
@@ -105,10 +105,39 @@ function clientWinsOverExisting(ctx: Ctx, spec: EntitySpec, current: Rec, change
   return Object.keys(changes).every((k) => isBlank(current[k]));
 }
 
+function park(ctx: Ctx, deviceId: string, op: Op): void {
+  run(ctx.db, 'INSERT OR IGNORE INTO sync_parked_operations (op_id, user_id, device_id, entity, entity_id, op, base_version, data, client_updated_at, received_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    op.opId, ctx.userId, deviceId, op.entity, op.entityId, op.op, op.baseVersion ?? null, JSON.stringify(op.data ?? {}), op.clientUpdatedAt ?? null, nowIso());
+}
+
+/** Vuelve a intentar lo apartado: se guarda si ya llegó aquello de lo que depende. */
+function retryParked(ctx: Ctx): void {
+  for (const r of all(ctx.db, 'SELECT * FROM sync_parked_operations WHERE user_id = ? ORDER BY received_at, base_version, rowid', ctx.userId)) {
+    const spec = entityFor(String(r.entity));
+    if (!spec) continue;
+    const data = JSON.parse(String(r.data)) as Rec;
+    if (lacksRequiredParent(ctx, spec, data)) continue;
+    transaction(ctx.db, () => {
+      // Si el registro ya existe, el teléfono envió después una versión más reciente
+      if (!get(ctx.db, `SELECT 1 AS x FROM ${spec.table} WHERE id = ?`, r.entity_id)) {
+        const merged = { ...writableData(spec, data), id: r.entity_id };
+        if (!writeSchema(spec, 'create').safeParse(writableData(spec, data)).success) return;
+        create({ ...ctx, deviceId: String(r.device_id) }, spec.resource, merged, { origin: 'sync' });
+      }
+      run(ctx.db, 'DELETE FROM sync_parked_operations WHERE op_id = ?', r.op_id);
+    });
+  }
+}
+
 function applyOp(ctx: Ctx, deviceId: string, op: Op): OpResult {
   const base: OpResult = { opId: op.opId, status: 'applied', entity: op.entity, entityId: op.entityId, version: null, serverRecord: null, conflictId: null, error: null };
   const spec = entityFor(op.entity);
-  if (!spec) return { ...base, status: 'rejected', error: { code: 'VALIDATION_ERROR', message: `Entidad desconocida: ${op.entity}` } };
+  if (!spec) {
+    // App más nueva que este servidor: el cambio se guarda completo para no perderlo ni frenar los demás
+    if (!/^[a-z][a-z0-9-]{1,60}$/.test(op.entity)) return { ...base, status: 'rejected', error: { code: 'VALIDATION_ERROR', message: 'Entidad desconocida' } };
+    park(ctx, deviceId, op);
+    return base;
+  }
   const data = writableData(spec, op.data);
   const own = get(ctx.db, `SELECT * FROM ${spec.table} WHERE id = ?`, op.entityId);
   const row = own ?? (op.op === 'upsert' ? findByNaturalKey(ctx, spec, data) : undefined);
@@ -117,11 +146,14 @@ function applyOp(ctx: Ctx, deviceId: string, op: Op): OpResult {
   const sctx: Ctx = { ...ctx, deviceId };
   const entityId = row ? String(row.id) : op.entityId;
   const baseVersion = own ? op.baseVersion ?? null : null;
-  const conflict = (server: Rec, clientData = op.data): OpResult => ({
-    ...base, status: 'conflict', version: Number(server.version), serverRecord: server,
-    conflictId: recordConflict(ctx, deviceId, { ...op, entityId, data: clientData }, server),
-  });
-  const applied = (rec: Rec, extra: Partial<OpResult> = {}): OpResult => ({ ...base, version: Number(rec.version), serverRecord: rec, ...extra });
+  const conflict = (record: Rec, clientData = op.data): OpResult => {
+    const server = withMissingRefs(ctx, spec, record);
+    return {
+      ...base, status: 'conflict', version: Number(server.version), serverRecord: server,
+      conflictId: recordConflict(ctx, deviceId, { ...op, entityId, data: clientData }, server),
+    };
+  };
+  const applied = (rec: Rec, extra: Partial<OpResult> = {}): OpResult => ({ ...base, version: Number(rec.version), serverRecord: withMissingRefs(ctx, spec, rec), ...extra });
 
   if (op.op === 'delete') {
     if (!current) return { ...base, version: null };
@@ -135,9 +167,15 @@ function applyOp(ctx: Ctx, deviceId: string, op: Op): OpResult {
 
   // upsert
   if (!current) {
+    if (lacksRequiredParent(ctx, spec, data) && writeSchema(spec, 'create').safeParse(data).success) {
+      // Pertenece a algo que sólo tiene el PC anterior: se guarda aparte hasta que llegue
+      park(ctx, deviceId, op);
+      return base;
+    }
     const { record } = create(sctx, op.entity, { ...data, id: op.entityId }, { origin: 'sync' });
     return applied(record);
   }
+  if (own && isSuperseded(ctx, deviceId, spec, op, data, current)) return applied(current);
   const restoring = op.data && 'deletedAt' in op.data && op.data.deletedAt === null;
   // Edición de un registro eliminado en el servidor → conflicto explícito
   if (current.deletedAt && !restoring && (baseVersion == null || baseVersion >= Number(current.version))) return conflict(current);
@@ -173,6 +211,16 @@ function applyOp(ctx: Ctx, deviceId: string, op: Op): OpResult {
 const FIELD_GROUPS = [['weightValue', 'weightUnit', 'weightEntryMode', 'loadType'], ['values', 'unit'], ['secondaryValues', 'secondaryUnit']];
 const overlaps = (field: string, changed: Set<string>) =>
   changed.has(field) || FIELD_GROUPS.some((g) => g.includes(field) && g.some((k) => changed.has(k)));
+
+/**
+ * Un paso intermedio no válido (p. ej. unas repeticiones mal escritas y corregidas después) deja de importar si el
+ * mismo teléfono ya envió cambios posteriores de ese registro. Cada cambio aceptado sube la versión en uno, así que
+ * una versión mayor que la de partida, escrita sólo por este dispositivo, significa que hay uno más reciente.
+ */
+function isSuperseded(ctx: Ctx, deviceId: string, spec: EntitySpec, op: Op, data: Rec, current: Rec): boolean {
+  if (Number(current.version) <= (op.baseVersion ?? 0) || writeSchema(spec, 'update').safeParse(data).success) return false;
+  return !get(ctx.db, 'SELECT 1 AS x FROM change_log WHERE entity = ? AND entity_id = ? AND device_id IS NOT ? LIMIT 1', spec.resource, op.entityId, deviceId);
+}
 
 /** Orden de dependencias (padres antes que hijos) = orden del registro de entidades. */
 const ENTITY_ORDER = new Map(ENTITIES.map((e, i) => [e.resource as string, i]));
@@ -211,6 +259,7 @@ export function push(ctx: Ctx, body: PushBody): { results: OpResult[]; cursor: s
     }
     byOp.set(op.opId, res);
   }
+  retryParked(ctx);
   run(ctx.db, 'UPDATE devices SET last_push_at = ?, last_seen_at = ? WHERE id = ?', nowIso(), nowIso(), body.deviceId);
   // Los resultados se devuelven en el orden de envío del cliente (un opId repetido en el lote recibe el mismo resultado)
   const results = body.operations.map((op) => byOp.get(op.opId)!);
@@ -218,6 +267,18 @@ export function push(ctx: Ctx, body: PushBody): { results: OpResult[]; cursor: s
   const summary: PushSummary = { applied: count('applied'), duplicate: count('duplicate'), conflict: count('conflict'), rejected: count('rejected'), allApplied: false };
   summary.allApplied = summary.conflict === 0 && summary.rejected === 0;
   return { results, cursor: encodeCursor(ctx, maxSeq(ctx)), summary };
+}
+
+/** Motivos de rechazo agrupados para el registro del servidor: sin datos del usuario. */
+export function rejectionReasons(results: OpResult[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of results) {
+    if (r.status !== 'rejected') continue;
+    const paths = (r.error?.details ?? []).map((d) => (d && typeof d === 'object' && 'path' in d ? String((d as Rec).path) : '')).filter(Boolean);
+    const key = `${r.entity}: ${r.error?.message ?? 'sin motivo'}${paths.length ? ` (${[...new Set(paths)].join(', ')})` : ''}`;
+    out[key] = (out[key] ?? 0) + 1;
+  }
+  return out;
 }
 
 /**
@@ -256,7 +317,7 @@ export function pull(ctx: Ctx, cursor: string | undefined, limit = 500, deviceId
     .map((r) => {
       const spec = entityFor(String(r.entity))!;
       const rec = serialize(spec, get(ctx.db, `SELECT * FROM ${spec.table} WHERE id = ?`, r.entity_id));
-      return rec ? { seq: Number(r.seq), entity: r.entity, entityId: r.entity_id, op: rec.deletedAt ? 'delete' : 'upsert', version: Number(rec.version), record: rec, changedAt: r.changed_at } : null;
+      return rec ? { seq: Number(r.seq), entity: r.entity, entityId: r.entity_id, op: rec.deletedAt ? 'delete' : 'upsert', version: Number(rec.version), record: withMissingRefs(ctx, spec, rec), changedAt: r.changed_at } : null;
     })
     .filter(Boolean);
   const last = page.length ? Number(page[page.length - 1]!.seq) : since;
@@ -306,6 +367,6 @@ export function resolveConflict(ctx: Ctx, id: string, resolution: 'keep_server' 
       record = update(ctx, String(c.entity), String(c.entity_id), { ...writableData(spec, mergedData), deletedAt: null }, { origin: 'sync' });
     }
     run(ctx.db, "UPDATE sync_conflicts SET status = 'resolved', resolution = ?, resolved_at = ? WHERE id = ?", resolution, nowIso(), id);
-    return { conflictId: id, resolution, record };
+    return { conflictId: id, resolution, record: record && withMissingRefs(ctx, spec, record) };
   });
 }

@@ -7,7 +7,7 @@ import {
 
 interface MuscleRegionLayerProps {
   orientation: BodyOrientation;
-  selectedRegion?: AnatomyRegionId | null;
+  selectedRegions?: AnatomyRegionId[];
   interactive?: boolean;
   onSelectRegion?: (regionId: AnatomyRegionId) => void;
 }
@@ -18,7 +18,7 @@ interface MuscleRegionLayerProps {
  */
 export const MuscleRegion: React.FC<MuscleRegionLayerProps> = ({
   orientation,
-  selectedRegion = null,
+  selectedRegions = [],
   interactive = true,
   onSelectRegion,
 }) => {
@@ -34,7 +34,7 @@ export const MuscleRegion: React.FC<MuscleRegionLayerProps> = ({
       {ANATOMY_REGIONS.map((region) => {
         const hitPaths = region.hitPaths[orientation];
         if (!hitPaths || hitPaths.length === 0) return null;
-        const isSelected = selectedRegion === region.id;
+        const isSelected = selectedRegions.includes(region.id);
         const focus = region.focusPoint[orientation];
         return (
           <g

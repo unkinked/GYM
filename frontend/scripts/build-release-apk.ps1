@@ -5,29 +5,50 @@
   Requiere haber ejecutado setup-release-signing.ps1 y configurar las variables de entorno:
     TRUEGYM_KEYSTORE_PATH, TRUEGYM_KEYSTORE_PASSWORD, TRUEGYM_KEY_ALIAS, TRUEGYM_KEY_PASSWORD
   o crear el archivo gitignored frontend/android/keystore.properties.
+  Si no hay ninguna de las dos y existe %USERPROFILE%\TrueGymKeys\truegym-release-2026.jks, pide la contraseña
+  (sólo se usa en esta ejecución; no se guarda).
+.PARAMETER SinPruebas
+  Omite las pruebas automáticas (ya ejecutadas al preparar la versión).
 #>
+param([switch]$SinPruebas)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '_android-tools.ps1')
 
 $frontendDir = Resolve-Path (Join-Path $PSScriptRoot '..')
 $androidDir = Join-Path $frontendDir 'android'
 $ksPropsFile = Join-Path $androidDir 'keystore.properties'
 
 $hasEnv = $env:TRUEGYM_KEYSTORE_PATH -and $env:TRUEGYM_KEYSTORE_PASSWORD -and $env:TRUEGYM_KEY_ALIAS -and $env:TRUEGYM_KEY_PASSWORD
-if (-not $hasEnv -and -not (Test-Path $ksPropsFile)) {
-  throw "No se detectó configuración de firma Release. Ejecuta .\frontend\scripts\setup-release-signing.ps1 y configura TRUEGYM_KEYSTORE_* o frontend\android\keystore.properties."
+$defaultKey = $TgKeyPath
+if (-not $hasEnv -and -not (Test-Path $ksPropsFile) -and (Test-Path $defaultKey)) {
+  Write-Host "Clave de firma encontrada: $defaultKey" -ForegroundColor Green
+  $secure = Read-Host 'Contraseña de la clave de firma (no se guarda)' -AsSecureString
+  $plain = (New-Object System.Management.Automation.PSCredential 'x', $secure).GetNetworkCredential().Password
+  if (-not $plain) { throw 'Falta la contraseña de la clave de firma.' }
+  $env:TRUEGYM_KEYSTORE_PATH = $defaultKey
+  $env:TRUEGYM_KEY_ALIAS = $TgKeyAlias
+  $env:TRUEGYM_KEYSTORE_PASSWORD = $plain
+  $env:TRUEGYM_KEY_PASSWORD = $plain
+  $hasEnv = $true
 }
-
-$env:JAVA_HOME = Join-Path $env:LOCALAPPDATA 'TrueGymTools\jdk-21'
-$env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
-$env:PATH = "$($env:JAVA_HOME)\bin;$($env:PATH)"
+if (-not $hasEnv -and -not (Test-Path $ksPropsFile)) {
+  throw "No se detectó configuración de firma Release. Copia la clave en $TgKeyPath (ver docs\frontend\FIRMA_ANDROID.md)."
+}
 
 Push-Location $frontendDir
 try {
+  if (-not (Test-Path (Join-Path $frontendDir 'node_modules'))) {
+    Write-Host "Instalando dependencias (sólo la primera vez)..." -ForegroundColor Cyan
+    npm ci
+    if ($LASTEXITCODE -ne 0) { throw "Falló npm ci" }
+  }
   Write-Host "1/5 Verificando TypeScript y tests..." -ForegroundColor Cyan
   npm run typecheck
   if ($LASTEXITCODE -ne 0) { throw "Falló typecheck" }
-  npm test
-  if ($LASTEXITCODE -ne 0) { throw "Fallaron las pruebas" }
+  if (-not $SinPruebas) {
+    npm test
+    if ($LASTEXITCODE -ne 0) { throw "Fallaron las pruebas" }
+  }
 
   Write-Host "2/5 Compilando frontend de producción y sincronizando Capacitor..." -ForegroundColor Cyan
   npm run build
@@ -49,15 +70,26 @@ try {
     throw "No se generó app-release.apk en $rawApk. Verifica que las credenciales de firma estén completas."
   }
 
-  $outApk = Join-Path $frontendDir 'TRUE-Gym-1.0-RC3-release.apk'
+  $version = Get-TgVersion $frontendDir
+  $outApk = Join-Path $frontendDir "TRUE-Gym-$version-release.apk"
   Copy-Item $rawApk $outApk -Force
 
   Write-Host "4/5 Verificando firma con apksigner y manifiesto con aapt2..." -ForegroundColor Cyan
-  $buildTools = (Get-ChildItem (Join-Path $env:ANDROID_HOME 'build-tools') | Sort-Object Name -Descending | Select-Object -First 1).FullName
-  & (Join-Path $buildTools 'apksigner.bat') verify --print-certs $outApk
-  if ($LASTEXITCODE -ne 0) { throw "apksigner rechazó la firma del APK Release" }
+  $buildTools = Get-TgBuildTools
+  $print = Get-TgFingerprint $outApk
+  $expectedFile = Join-Path $androidDir 'firma-release.sha256'
+  if (Test-Path $expectedFile) {
+    $expected = (Get-Content $expectedFile -Raw).Trim()
+    if ($print -ne $expected) {
+      Remove-Item $outApk
+      throw "La APK se firmó con otra clave (huella $print). Se esperaba $expected. Ver docs\frontend\FIRMA_ANDROID.md."
+    }
+  }
+  Write-Host "Huella de la firma: $print"
   & (Join-Path $buildTools 'aapt2.exe') dump badging $outApk | Select-String -Pattern "package:|minSdkVersion:|targetSdkVersion:"
 
+  $downloads = Join-Path $env:USERPROFILE 'Downloads'
+  if (Test-Path $downloads) { Copy-Item $outApk $downloads -Force; $outApk = Join-Path $downloads (Split-Path $outApk -Leaf) }
   Write-Host "5/5 APK definitiva Release lista: $outApk" -ForegroundColor Green
 } finally {
   Pop-Location

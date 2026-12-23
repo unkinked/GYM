@@ -30,6 +30,13 @@ Consulta el [informe de Claude](docs/backend/RC3_SERVER_REPORT.md), la [guía de
 - [ ] En Android físico, escanear el QR, confirmar en el PC, revisar la vista previa y comprobar que el historial aparece sin volver a importar Hevy ni duplicar la rutina. Contrastar cantidades con el servidor actual.
 - [ ] Apagar el PC, registrar una sesión offline, cerrar y reabrir la app, reconectar y sincronizar dos veces. Verificar una única sesión, todas las series, unidades y cero rechazos ocultos. Probar el temporizador con pantalla bloqueada.
 
+## Demostraciones 3D en la app (23 de diciembre de 2026)
+
+- Los ejercicios y calentamientos se muestran con un maniquí propio animado con Three.js, sin internet ni descargas. Orden del reproductor: vídeo del PC, animación 3D, fotos por fases y cuerpo fijo.
+- Los movimientos están en `frontend/src/motion/motions.ts` y la relación nombre → movimiento en `motionLookup.ts`. Un ejercicio nuevo del catálogo necesita su regla: `motion.test.ts` falla si falta y también si una postura salta o atraviesa el suelo.
+- El modelo se regenera con `python frontend/mannequin/build_mannequin.py` (requiere numpy).
+- Son guías orientativas, sin revisión técnica profesional. Falta medir fluidez y batería en un Android físico.
+
 ## P1 · Investigación y producción del avatar
 
 Empieza con la [investigación de Blender, MPFB2, modelos y licencias](docs/backend/AVATAR_3D_RESEARCH.md). Revisa el [contrato del avatar](shared/AVATAR_MEDIA_CONTRACT.md), las [licencias del servidor](docs/backend/RC3_MEDIA_LICENSES.md) y las [fuentes visuales](docs/frontend/ASSET_LICENSES.md). Algunas fuentes se consultaron solo mediante extractos. Verifica la licencia del recurso concreto y la redistribución de mallas, texturas, esqueletos y movimientos por separado. Registra URL, autor, versión, fecha, permisos, atribución y motivos de descarte.
@@ -88,3 +95,7 @@ HP After Power Loss verificado en Power On. Tailscale en modo desatendido y Funn
 
 ## 22 de diciembre de 2026 · Correcciones de QA
 Rama `fix/qa-sync-gym-scale-groq`. Hallazgos, estado y pruebas en [INFORME_QA.md](INFORME_QA.md). El usuario pidió la escala de su polea (1,25 a 48,75 kg por agarradera) y revisar Groq: el modelo por defecto estaba retirado. Backend 134 pruebas aprobadas y una omitida, frontend 107, typecheck y build correctos. Pendiente: actualizar el servidor de la oficina **antes** de instalar la APK nueva, generar esa APK (sin cambio de versionCode todavía), y validar en Android físico y con Groq real. No se tocó el servidor real, su `.env` ni su base.
+
+## 23 de diciembre de 2026 · Cambio de PC y firma nueva
+El teléfono pasó a sincronizar con un servidor nuevo. Se aceptan registros con referencias opcionales que faltan (`sync_missing_refs`) y se apartan los que dependen de algo ausente o son de un tipo desconocido (`sync_parked_operations`), que se reintentan en cada envío. Migraciones numeradas desde 0101 para no chocar con las del PC del trabajo. Backend 147 pruebas aprobadas y una omitida.
+La app se firma con una clave nueva: ver [FIRMA_ANDROID.md](docs/frontend/FIRMA_ANDROID.md). RC6.2, versionCode 9. **Pendiente:** el código de comidas y sensaciones sólo existe en el PC del trabajo; hay que subirlo a una rama antes de actualizar ese PC. La clave y su contraseña nunca van en este repositorio, que es público.

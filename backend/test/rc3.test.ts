@@ -12,6 +12,7 @@ import { adminKey, ensureTls, inSubnet } from '../src/modules/server-host.js';
 import { createBackup, listBackups, restoreBackupTo, verifyBackup } from '../src/modules/backup.js';
 import { safeMediaPath, scanMedia, upsertAsset, upsertLicense } from '../src/modules/media.js';
 import { exerciseId } from '../src/seed/catalog.js';
+import { openDatabase } from '../src/db/database.js';
 import { setup } from './helpers.js';
 
 type Env = Awaited<ReturnType<typeof setup>>;
@@ -40,6 +41,25 @@ it('acepta sólo el QR remoto autorizado por el panel una vez', async () => {
   expect((await pair(local.code)).statusCode).toBe(403);
   expect((await pair(qr.code)).statusCode).toBeLessThan(300);
   expect((await pair(qr.code)).statusCode).toBe(403);
+});
+
+it('en una base nueva crea el QR de casa y el remoto, y el primer teléfono vinculado crea el usuario', async () => {
+  for (const method of ['qr', 'remote'] as const) {
+    const base = await env();
+    const db = openDatabase(':memory:');
+    const config = { ...base.config, REMOTE_ENABLED: 'true' as const, PUBLIC_URL: 'https://pc.ejemplo.ts.net' };
+    const build = (surface: 'local' | 'remote') => buildApp({ config, db, surface, logger: false, startBackgroundJobs: false });
+    const local = await build('local'), remote = await build('remote');
+    closers.push(() => local.app.close(), () => remote.app.close());
+    const users = () => Number((db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n);
+    expect(users()).toBe(0);
+    const r = await local.app.inject({ method: 'POST', url: '/server/api/pairing', headers: admin(base), payload: { method } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().data.qrPayload.urls.remote).toBe('https://pc.ejemplo.ts.net/api/v1');
+    const pair = await (method === 'remote' ? remote : local).app.inject({ method: 'POST', url: '/api/v1/auth/pair', payload: { pairingCode: r.json().data.code, deviceId: randomUUID(), deviceName: 'Android' } });
+    expect(pair.statusCode).toBe(201);
+    expect(users()).toBe(1);
+  }
 });
 
 async function addVideo(e: Env, slug: string, bytes = 5000, key = `test:${slug}`) {

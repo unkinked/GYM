@@ -392,6 +392,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
       // RC3: se guarda el resumen del último push para no declarar la sincronización completa con operaciones rechazadas
       const { applied, duplicate, conflict, rejected } = r.summary;
       db.prepare('UPDATE devices SET last_push_summary = ? WHERE id = ?').run(JSON.stringify({ applied, duplicate, conflict, rejected }), req.auth!.deviceId);
+      if (rejected) req.log.warn({ rejected, motivos: sync.rejectionReasons(r.results), bases: r.results.flatMap((x, i) => (x.status === 'rejected' ? [`${x.entity} ${body.operations[i]!.op} base ${body.operations[i]!.baseVersion ?? 'nueva'}`] : [])) }, 'Cambios del teléfono rechazados');
       return ok(r);
     });
     api.get<{ Querystring: { cursor?: string; limit?: string } }>('/sync/pull', async (req) => {

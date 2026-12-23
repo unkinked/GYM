@@ -138,6 +138,69 @@ function checkParents(ctx: Ctx, spec: EntitySpec, data: Rec): void {
   }
 }
 
+/** El registro depende de otro que este PC no tiene en absoluto (no de uno ajeno). */
+export function lacksRequiredParent(ctx: Ctx, spec: EntitySpec, data: Rec): boolean {
+  return Object.entries(PARENT_CHECKS[spec.table] ?? {}).some(([field, table]) =>
+    spec.fields[field]?.required && typeof data[field] === 'string' && !get(ctx.db, `SELECT 1 AS x FROM ${table} WHERE id = ?`, data[field]));
+}
+
+interface MissingRef { field: string; table: string; refId: string }
+const optionalParentsCache = new Map<string, Record<string, string>>();
+
+/** Referencias opcionales de una entidad (campo → tabla padre), según el esquema y PARENT_CHECKS. */
+function optionalParents(db: DB, spec: EntitySpec): Record<string, string> {
+  const cached = optionalParentsCache.get(spec.table);
+  if (cached) return cached;
+  const notNull = new Set(all(db, `PRAGMA table_info(${spec.table})`).filter((c) => Number(c.notnull) === 1).map((c) => String(c.name)));
+  const fks = new Map(all(db, `PRAGMA foreign_key_list(${spec.table})`).map((r) => [String(r.from), String(r.table)]));
+  const out: Record<string, string> = {};
+  for (const [name, f] of Object.entries(spec.fields)) {
+    const parent = fks.get(col(spec, name)) ?? PARENT_CHECKS[spec.table]?.[name];
+    if (parent && !f.required && !notNull.has(col(spec, name))) out[name] = parent;
+  }
+  optionalParentsCache.set(spec.table, out);
+  return out;
+}
+
+/** Al sincronizar, una referencia opcional a algo que este PC no tiene no impide guardar el registro. */
+function detachMissing(ctx: Ctx, spec: EntitySpec, data: Rec, opts: WriteOpts): { data: Rec; missing: MissingRef[] } {
+  const missing: MissingRef[] = [];
+  if (opts.origin !== 'sync') return { data, missing };
+  const out = { ...data };
+  for (const [field, table] of Object.entries(optionalParents(ctx.db, spec))) {
+    const refId = data[field];
+    if (typeof refId !== 'string' || get(ctx.db, `SELECT 1 AS x FROM ${table} WHERE id = ?`, refId)) continue;
+    missing.push({ field, table, refId });
+    out[field] = null;
+  }
+  return { data: out, missing };
+}
+
+function saveMissing(ctx: Ctx, spec: EntitySpec, id: string, written: Rec, missing: MissingRef[], at: string): void {
+  for (const field of Object.keys(optionalParents(ctx.db, spec))) {
+    if (written[field] !== undefined) run(ctx.db, 'DELETE FROM sync_missing_refs WHERE entity = ? AND entity_id = ? AND field = ?', spec.resource, id, field);
+  }
+  for (const m of missing) {
+    run(ctx.db, 'INSERT INTO sync_missing_refs (entity, entity_id, field, user_id, parent_table, ref_id, created_at) VALUES (?,?,?,?,?,?,?)', spec.resource, id, m.field, ctx.userId, m.table, m.refId, at);
+  }
+}
+
+/** Llegó el registro que faltaba: se enlazan los que lo estaban esperando. */
+function linkWaiting(ctx: Ctx, spec: EntitySpec, id: string): void {
+  for (const r of all(ctx.db, 'SELECT entity, entity_id, field FROM sync_missing_refs WHERE parent_table = ? AND ref_id = ? AND user_id = ?', spec.table, id, ctx.userId)) {
+    const child = mustSpec(String(r.entity));
+    const c = col(child, String(r.field));
+    run(ctx.db, `UPDATE ${child.table} SET ${c} = ? WHERE id = ? AND user_id = ? AND ${c} IS NULL`, id, r.entity_id, ctx.userId);
+    run(ctx.db, 'DELETE FROM sync_missing_refs WHERE entity = ? AND entity_id = ? AND field = ?', r.entity, r.entity_id, r.field);
+  }
+}
+
+/** Registro tal como lo conoce el teléfono: con las referencias que este PC aún no puede enlazar. */
+export function withMissingRefs(ctx: Ctx, spec: EntitySpec, record: Rec): Rec {
+  const refs = all(ctx.db, 'SELECT field, ref_id FROM sync_missing_refs WHERE entity = ? AND entity_id = ? AND user_id = ?', spec.resource, record.id, ctx.userId);
+  return refs.length ? { ...record, ...Object.fromEntries(refs.map((r) => [String(r.field), r.ref_id])) } : record;
+}
+
 function logChange(ctx: Ctx, spec: EntitySpec, id: string, op: 'upsert' | 'delete', version: number, before: Row | undefined, origin: string, at: string, ownerId: unknown): void {
   run(
     ctx.db,
@@ -171,6 +234,8 @@ export function create(ctx: Ctx, resource: string, input: Rec, opts: WriteOpts =
         if (f.required && (data[k] === undefined || data[k] === null)) throw badRequest(`Falta ${k}`, [{ path: k }]);
       }
     }
+    const detached = detachMissing(ctx, spec, data, opts);
+    data = detached.data;
     checkParents(ctx, spec, data);
     const hook = computeHooks.get(spec.table);
     if (hook) data = { ...data, ...hook(data, ctx) };
@@ -191,6 +256,8 @@ export function create(ctx: Ctx, resource: string, input: Rec, opts: WriteOpts =
       if (/FOREIGN KEY/.test(msg)) throw badRequest('Referencia inexistente');
       throw e;
     }
+    saveMissing(ctx, spec, id, data, detached.missing, at);
+    linkWaiting(ctx, spec, id);
     logChange(ctx, spec, id, 'upsert', 1, undefined, opts.origin ?? 'api', at, ctx.userId);
     return { record: serialize(spec, get(ctx.db, `SELECT * FROM ${spec.table} WHERE id = ?`, id))!, created: true };
   });
@@ -210,6 +277,8 @@ export function update(ctx: Ctx, resource: string, id: string, input: Rec, opts:
       ]);
     }
     let data = validate(spec, input, 'update', !!opts.internal);
+    const detached = detachMissing(ctx, spec, data, opts);
+    data = detached.data;
     checkParents(ctx, spec, data);
     const hook = computeHooks.get(spec.table);
     if (hook) {
@@ -232,6 +301,7 @@ export function update(ctx: Ctx, resource: string, id: string, input: Rec, opts:
       if (/UNIQUE/.test((e as Error).message)) throw new AppError(409, 'CONFLICT', 'Registro duplicado');
       throw e;
     }
+    saveMissing(ctx, spec, id, data, detached.missing, at);
     logChange(ctx, spec, id, 'upsert', currentVersion + 1, before, opts.origin ?? 'api', at, before.user_id);
     return serialize(spec, get(ctx.db, `SELECT * FROM ${spec.table} WHERE id = ?`, id))!;
   });

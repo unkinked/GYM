@@ -13,7 +13,7 @@ interface MuscleHighlightProps {
   primaryRegions: AnatomyRegionId[];
   secondaryRegions?: AnatomyRegionId[];
   stabilizerRegions?: AnatomyRegionId[];
-  selectedRegion?: AnatomyRegionId | null;
+  selectedRegions?: AnatomyRegionId[];
 }
 
 const ROLE_FILL: Record<MuscleHighlightRole, { color: string; glow: string; opacity: number; liftOpacity: number }> = {
@@ -34,7 +34,7 @@ export const MuscleHighlight: React.FC<MuscleHighlightProps> = ({
   primaryRegions,
   secondaryRegions = [],
   stabilizerRegions = [],
-  selectedRegion = null,
+  selectedRegions = [],
 }) => {
   const filterId = React.useId().replace(/:/g, "");
 
@@ -83,11 +83,11 @@ export const MuscleHighlight: React.FC<MuscleHighlightProps> = ({
   };
 
   const primarySet = new Set(primaryRegions);
-  const secondaryFiltered = secondaryRegions.filter((r) => !primarySet.has(r) && r !== selectedRegion);
+  const secondaryFiltered = secondaryRegions.filter((r) => !primarySet.has(r) && !selectedRegions.includes(r));
   const stabilizerFiltered = stabilizerRegions.filter(
-    (r) => !primarySet.has(r) && !secondaryFiltered.includes(r) && r !== selectedRegion,
+    (r) => !primarySet.has(r) && !secondaryFiltered.includes(r) && !selectedRegions.includes(r),
   );
-  const primaryFiltered = primaryRegions.filter((r) => r !== selectedRegion);
+  const primaryFiltered = primaryRegions.filter((r) => !selectedRegions.includes(r));
 
   return (
     <svg
@@ -103,7 +103,7 @@ export const MuscleHighlight: React.FC<MuscleHighlightProps> = ({
       {renderRolePaths(stabilizerFiltered, 'stabilizer')}
       {renderRolePaths(secondaryFiltered, 'secondary')}
       {renderRolePaths(primaryFiltered, 'primary')}
-      {selectedRegion && renderRolePaths([selectedRegion], 'selected')}
+      {renderRolePaths(selectedRegions, 'selected')}
     </svg>
   );
 };

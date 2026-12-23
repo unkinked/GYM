@@ -147,10 +147,9 @@ export function registerServerPanel(app: FastifyInstance, deps: PanelDeps): void
       const b = parse(z.object({ minutes: z.number().int().min(1).max(60).optional(), method: z.enum(['qr', 'manual', 'remote']).optional() }), req.body ?? {});
       const remote = b.method === 'remote';
       if (remote && (config.REMOTE_ENABLED !== 'true' || !/^https:\/\/[a-z0-9.-]+\/?$/i.test(config.PUBLIC_URL))) {
-        throw new AppError(409, 'INVALID_STATE', 'Configura primero el dominio HTTPS de ngrok.');
+        throw new AppError(409, 'INVALID_STATE', 'El acceso por internet no está configurado en este PC. En el Wi-Fi de casa usa «Generar QR».');
       }
-      const user = get(db, 'SELECT id FROM users ORDER BY created_at LIMIT 1');
-      if (!user) throw new AppError(409, 'INVALID_STATE', 'No hay usuario en la base');
+      // Una base nueva aún no tiene usuario: lo crea /auth/pair al vincular el primer teléfono
       const c = createPairingCode(db, remote ? 2 : b.minutes ?? config.PAIRING_TTL_MINUTES, b.method === 'manual' ? 'manual' : 'qr');
       if (remote) authorizeRemoteQr(db, c.code);
       const lan = deps.lan();

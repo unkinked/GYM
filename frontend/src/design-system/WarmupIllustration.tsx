@@ -1,11 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Play, Sparkles } from 'lucide-react';
 import {
   AnatomyViewer,
   pickPreferredOrientation,
   type BodyOrientation,
 } from '@/components/anatomy';
+import { motionForMovement } from '@/motion/motionLookup';
+import { supports3d } from '@/motion/support';
 import { mediaService } from '@/services/mediaService';
+
+const MotionStage = lazy(() => import('@/motion/MotionStage'));
 
 export type WarmupDiagramKind =
   | 'shoulder_circles'
@@ -56,7 +60,8 @@ const DIAGRAM_SLUG_MAP: Partial<Record<WarmupDiagramKind, string>> = {
 /**
  * Demostración visual profesional para calentamientos y vuelta a la calma.
  * Reemplaza por completo los muñecos de palitos anteriores:
- * - Si existe secuencia 3D multifase (hombros / cadera-piernas), reproduce sus 3 fases en bucle
+ * - El maniquí 3D animado hace el movimiento completo, sin conexión.
+ * - Si el teléfono no puede dibujarlo y existe secuencia multifase (hombros / cadera-piernas), reproduce sus 3 fases en bucle
  *   sincronizado con el temporizador.
  * - Para estiramientos y movimientos sin secuencia dedicada, muestra el modelo anatómico 3D
  *   con los músculos implicados resaltados y cambio de vista frontal/posterior.
@@ -83,6 +88,9 @@ export const WarmupIllustration: React.FC<WarmupIllustrationProps> = ({
     if (paused) el.pause();
     else void el.play().catch(() => {});
   }, [hasVideo, paused, resolvedMedia?.uri]);
+
+  const [motionFailed, setMotionFailed] = useState(false);
+  const motionKey = motionForMovement(movementSlug);
 
   const [phaseIdx, setPhaseIdx] = useState(0);
   const resolvedMuscles =
@@ -127,6 +135,26 @@ export const WarmupIllustration: React.FC<WarmupIllustrationProps> = ({
             <span>Video offline en bucle</span>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  if (motionKey && !motionFailed && supports3d()) {
+    return (
+      <div
+        className={`relative w-full max-w-[340px] h-[250px] rounded-[20px] bg-[#0D1014] border overflow-hidden ${
+          tone === 'cooldown' ? 'border-[#4C8DFF]/40' : 'border-[var(--tg-border)]'
+        } ${className}`}
+      >
+        <Suspense fallback={null}>
+          <MotionStage
+            motionKey={motionKey}
+            label="movimiento guiado"
+            primarySlugs={resolvedMuscles}
+            playing={!paused}
+            onError={() => setMotionFailed(true)}
+          />
+        </Suspense>
       </div>
     );
   }

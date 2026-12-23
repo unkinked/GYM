@@ -16,7 +16,8 @@ export interface MuscleRegionStats {
 interface MuscleInformationSheetProps {
   open: boolean;
   onClose: () => void;
-  regionId: AnatomyRegionId | null;
+  /** Una o varias regiones: la ficha resume la combinación. */
+  regionIds: AnatomyRegionId[];
   stats: MuscleRegionStats;
   exercises: Exercise[];
   favorites: Exercise[];
@@ -30,22 +31,23 @@ interface MuscleInformationSheetProps {
 export const MuscleInformationSheet: React.FC<MuscleInformationSheetProps> = ({
   open,
   onClose,
-  regionId,
+  regionIds,
   stats,
   exercises,
   favorites,
   onOpenExercise,
 }) => {
-  const def = regionId ? ANATOMY_REGION_BY_ID.get(regionId) : null;
+  const defs = regionIds.map((id) => ANATOMY_REGION_BY_ID.get(id)).filter((d) => d !== undefined);
+  const names = defs.map((d) => (defs.length > 1 ? d.shortName : d.name)).join(' + ');
 
   return (
     <BottomSheet
-      open={open && Boolean(def)}
+      open={open && defs.length > 0}
       onClose={onClose}
-      title={def?.name ?? 'Músculo'}
+      title={names}
       subtitle="Datos reales de tu historial local"
     >
-      {def && (
+      {defs.length > 0 && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <Badge tone={stats.weeklySets > 0 ? 'accent' : 'neutral'}>
@@ -83,7 +85,7 @@ export const MuscleInformationSheet: React.FC<MuscleInformationSheetProps> = ({
           {favorites.length > 0 && (
             <div className="space-y-1.5">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--tg-text-secondary)]">
-                Favoritos en {def.shortName}
+                Favoritos en {defs.map((d) => d.shortName).join(', ')}
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {favorites.map((ex) => (
@@ -110,7 +112,7 @@ export const MuscleInformationSheet: React.FC<MuscleInformationSheetProps> = ({
             </span>
             {exercises.length === 0 ? (
               <p className="text-[12.5px] text-[var(--tg-text-secondary)]">
-                No hay ejercicios asignados directamente a {def.name.toLowerCase()} en el catálogo local.
+                No hay ejercicios asignados directamente a {names.toLowerCase()} en el catálogo local.
               </p>
             ) : (
               <div className="space-y-1.5">

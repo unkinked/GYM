@@ -84,3 +84,15 @@ Conforme a la decisión definitiva del usuario (**cero vídeos de personas reale
 ### Estado de revisión técnica
 - Los 3 clips piloto generados (`press-inclinado-mancuernas`, `curl-mancuernas`, `sentadilla-barra`) incluyen `extra.needsVisualReview: true` y entran al backend como `technical_ok` **sin publicar** hasta que el usuario los apruebe visualmente en `http://localhost:3000/server` (no se presentan como técnica certificada ni como cobertura publicada hasta su aprobación explícita).
 - Los binarios pesados generados (`.mp4`, `.glb`, `.webp`) se mantienen fuera de Git (`frontend/avatar-pipeline/.gitignore` ignora `out/`) y pueden reproducirse en cualquier momento ejecutando `frontend/avatar-pipeline/run-pilots.ps1`.
+
+---
+
+## 5. Demostraciones 3D dentro de la app (2026-12-23)
+
+| Componente | Archivo | Autor | Licencia | Atribución requerida |
+|---|---|---|---|---|
+| **Maniquí articulado** | `frontend/public/models/mannequin.bin`, generado por `frontend/mannequin/build_mannequin.py` | TRUE Gym | **`TRUEGYM-OWN`**: malla calculada con fórmulas propias, sin modelos, escaneos ni texturas de terceros. | No |
+| **Movimientos y equipo** | `frontend/src/motion/` | TRUE Gym | **`TRUEGYM-OWN`**: posturas escritas a mano, sin captura de movimiento. | No |
+| **Three.js** | `three` 0.180 (npm) | mrdoob y colaboradores | **MIT** | Conservar el aviso de licencia |
+
+Las animaciones son orientativas y no están revisadas por un profesional.

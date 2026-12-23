@@ -248,7 +248,8 @@ export const ENTITIES: EntitySpec[] = [
   {
     resource: 'workout-sets', table: 'workout_sets',
     fields: {
-      workoutExerciseId: req('text', uuidS), position: t('int', z.number().int().min(0)),
+      // La app coloca las aproximaciones en posiciones negativas antes de renumerar
+      workoutExerciseId: req('text', uuidS), position: t('int', z.number().int().min(-1000)),
       setType: t('text', z.enum(['normal', 'warmup', 'failure', 'drop', 'failed_attempt', 'skipped'])),
       weightValue: t('real', nonNeg), weightUnit: t('text', unit), weightKg: t('real', nonNeg, { readOnly: true }),
       weightEntryMode: t('text', z.enum(['total', 'per_hand', 'per_side'])), loadType: t('text', loadType),

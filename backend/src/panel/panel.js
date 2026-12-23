@@ -34,7 +34,7 @@
         ['En marcha desde', fmtDate(s.server.startedAt)], ['PID', s.server.pid], ['Server ID', `<span class="mono">${esc(s.server.serverId.slice(0, 8))}…</span>`],
       ]);
       dl($('net'), [
-        ...s.surfaces.map((x) => [x.surface === 'local' ? 'Local (este PC)' : x.surface === 'lan' ? 'Red de casa (LAN)' : 'Remoto (ngrok)', `${x.listening ? '<span class="ok">●</span>' : '<span class="muted">○</span>'} <span class="mono">${esc(x.url)}</span>${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}`]),
+        ...s.surfaces.map((x) => [x.surface === 'local' ? 'Local (este PC)' : x.surface === 'lan' ? 'Red de casa (LAN)' : 'Por internet', `${x.listening ? '<span class="ok">●</span>' : '<span class="muted">○</span>'} <span class="mono">${esc(x.url)}</span>${x.note ? `<br><span class="muted">${esc(x.note)}</span>` : ''}`]),
         ['Adaptador', esc(s.network.interfaceName || '—')], ['Perfil de red', esc(s.network.profile || '—')],
         ['Huella CA', s.tls ? `<span class="mono">${esc(s.tls.caSha256.slice(0, 23))}…</span>` : '—'], ['Certificado válido hasta', s.tls ? fmtDate(s.tls.validTo) : '—'],
         ['Acceso remoto', s.remote.enabled ? `activado ${esc(s.remote.publicUrl || '')}` : 'desactivado'],

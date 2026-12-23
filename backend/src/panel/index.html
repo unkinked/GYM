@@ -44,7 +44,7 @@
   .note { font-size:12px; color:var(--muted); margin-top:8px; }
 .preview { margin-top:12px; padding:12px; border:1px solid #2a3138; border-radius:8px; max-width:560px }
 .preview video, .preview img { width:100%; max-width:540px; background:#080A0C; border-radius:6px; display:block; margin:8px 0 }
-.preview video[hidden], .preview img[hidden] { display:none }
+[hidden] { display:none !important }
 </style>
 </head>
 <body>
@@ -57,7 +57,7 @@
 <div id="login" hidden>
   <section>
     <h2>Acceso al panel</h2>
-    <p class="muted">Abre el panel con <code>server-tools\Open-TrueGymPanel.ps1</code> (pasa la clave automáticamente) o pega aquí la clave de <code>backend\data\server\admin.key</code>.</p>
+    <p class="muted">Esta pestaña se abrió sin la clave. Ciérrala y haz doble clic en <code>server-tools\TrueGym-Panel.cmd</code> (pasa la clave automáticamente) o pega aquí la clave de <code>backend\data\server\admin.key</code>.</p>
     <input id="keyInput" type="password" autocomplete="off" placeholder="Clave de administración">
     <div class="row"><button id="keyBtn">Entrar</button></div>
   </section>

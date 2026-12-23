@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -31,9 +31,14 @@ import {
 } from '@/components/anatomy';
 import type { MediaManifestEntry } from '@/data/mediaManifest';
 import { formatBytesCompact, mediaService, type RemoteMediaCatalogItem } from '@/services/mediaService';
+import type { MotionStageHandle } from '@/motion/MotionStage';
+import { motionForExercise } from '@/motion/motionLookup';
+import { supports3d } from '@/motion/support';
 import { workoutRepo } from '@/repositories/workoutRepo';
 import { formatShortDateEs } from '@/utils/dates';
 import { formatWeightWithUnit } from '@/utils/weights';
+
+const MotionStage = lazy(() => import('@/motion/MotionStage'));
 
 export type PlaybackSpeed = 0.25 | 0.5 | 0.75 | 1;
 type MainPanelTab = 'technique' | 'muscles' | 'history';
@@ -93,7 +98,13 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
 
   const hasVideo = media?.contentType === 'video_mp4' || media?.contentType === 'video_webm';
   const phases = media?.phases ?? [];
-  const hasPhaseSequence = media?.contentType === 'phase_sequence' && phases.length > 0;
+  // Orden de preferencia: vídeo del PC, animación 3D, fotos por fases y, si nada sirve, cuerpo fijo
+  const stageRef = useRef<MotionStageHandle | null>(null);
+  const [motionFailed, setMotionFailed] = useState(false);
+  const motionKey = useMemo(() => motionForExercise(exercise), [exercise]);
+  const has3d = !hasVideo && Boolean(motionKey) && !motionFailed && supports3d();
+  const hasPhaseSequence = !has3d && media?.contentType === 'phase_sequence' && phases.length > 0;
+  const canPlay = hasVideo || has3d || hasPhaseSequence;
   const angles = media?.angles ?? [];
 
   const prefersReducedMotion =
@@ -101,7 +112,7 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
   const [playing, setPlaying] = useState<boolean>(
-    Boolean(autoPlay && !prefersReducedMotion && (hasVideo || hasPhaseSequence)),
+    Boolean(autoPlay && !prefersReducedMotion && canPlay),
   );
   const [loop, setLoop] = useState<boolean>(true);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
@@ -132,12 +143,12 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
     setPanelTab('technique');
     setAnatomyOrientation(defaultOrient);
     setDownloadMsg(null);
-    setPlaying(Boolean(autoPlay && !prefersReducedMotion && (hasVideo || hasPhaseSequence)));
+    setPlaying(Boolean(autoPlay && !prefersReducedMotion && canPlay));
     return () => {
       mediaService.releasePlayback(playerId);
       if (videoRef.current) videoRef.current.pause();
     };
-  }, [exercise.id, defaultOrient, autoPlay, prefersReducedMotion, hasVideo, hasPhaseSequence, playerId]);
+  }, [exercise.id, defaultOrient, autoPlay, prefersReducedMotion, canPlay, playerId]);
 
   useEffect(() => {
     if (panelTab !== 'history') return;
@@ -186,6 +197,7 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
   }, [hasPhaseSequence, playing, speed, loop, phases.length, panelTab]);
 
   const jumpToStart = () => {
+    if (has3d) { stageRef.current?.seek(0); return; }
     if (hasVideo && videoRef.current) {
       videoRef.current.currentTime = 0;
       setVideoTime(0);
@@ -195,6 +207,7 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
   };
 
   const jumpToEnd = () => {
+    if (has3d) { setPlaying(false); stageRef.current?.end(); return; }
     if (hasVideo && videoRef.current && Number.isFinite(videoRef.current.duration)) {
       const target = Math.max(0, videoRef.current.duration - 0.1);
       videoRef.current.currentTime = target;
@@ -205,6 +218,7 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
   };
 
   const stepPhase = (delta: number) => {
+    if (has3d) { setPlaying(false); stageRef.current?.step(delta * 0.08); return; }
     if (hasVideo && videoRef.current) {
       const next = Math.max(
         0,
@@ -252,8 +266,9 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
   const activePhase = phases[phaseIndex] ?? null;
   const activeVideoSrc = angles[angleIndex]?.uri ?? media?.uri ?? '';
 
-  const fileStatusLabel =
-    media?.availability === 'cached_local'
+  const fileStatusLabel = has3d
+    ? 'Animación 3D'
+    : media?.availability === 'cached_local'
       ? `Descargado · ${formatBytesCompact(media.sizeBytes)}`
       : media?.availability === 'bundled_offline'
         ? hasVideo
@@ -265,7 +280,7 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
 
   const renderVisualStage = (isFs: boolean) => {
     const stageHeight = isFs ? 'h-[54dvh] max-h-[460px]' : compact ? 'h-[205px]' : 'h-[262px]';
-    const showingAnatomy = panelTab === 'muscles' || (!hasVideo && !hasPhaseSequence);
+    const showingAnatomy = panelTab === 'muscles' || !canPlay;
 
     if (showingAnatomy) {
       return (
@@ -313,6 +328,21 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
             onLoadedMetadata={(e) => setVideoDuration(e.currentTarget.duration || media.durationSeconds)}
             className="h-full w-full object-contain"
           />
+        ) : has3d && motionKey ? (
+          <Suspense fallback={null}>
+            <MotionStage
+              ref={stageRef}
+              motionKey={motionKey}
+              label={exercise.name}
+              primarySlugs={primaryList}
+              secondarySlugs={secondaryMuscleSlugs}
+              playing={playing && (isFs || !fullscreen)}
+              speed={speed}
+              loop={loop}
+              onFinish={() => setPlaying(false)}
+              onError={() => setMotionFailed(true)}
+            />
+          </Suspense>
         ) : activePhase ? (
           <img
             src={activePhase.uri}
@@ -330,6 +360,10 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
               <span>
                 {fmtTime(videoTime)} / {fmtTime(videoDuration)} · {speed}x
               </span>
+            </span>
+          ) : has3d ? (
+            <span className="rounded-full bg-[#080A0C]/85 border border-[var(--tg-border)] px-2 py-0.5 text-[10px] font-bold text-[var(--tg-text-secondary)]">
+              Desliza para girar
             </span>
           ) : activePhase ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#080A0C]/85 border border-[var(--tg-accent-border)] px-2.5 py-1 text-[10.5px] font-bold text-[var(--tg-accent)] backdrop-blur-sm">
@@ -391,14 +425,14 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
 
   const renderControls = (isFs: boolean) => (
     <div className="space-y-2">
-      {activePhase && panelTab !== 'muscles' && !hasVideo && (
+      {activePhase && panelTab !== 'muscles' && hasPhaseSequence && (
         <p className="text-[11.5px] text-[var(--tg-text-secondary)] leading-snug px-0.5">
           <strong className="text-[var(--tg-text)]">{activePhase.label}:</strong> {activePhase.caption}
         </p>
       )}
 
       {/* Controles principales */}
-      {(hasVideo || hasPhaseSequence) && (
+      {canPlay && (
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-1">
             <button
@@ -477,7 +511,7 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
 
       {/* Cámara lenta 0.25x / 0.5x / 0.75x / 1x + Ángulos + Guardar offline + Ampliar/Minimizar */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        {hasVideo || hasPhaseSequence ? (
+        {canPlay ? (
           <div
             role="group"
             aria-label="Velocidad de reproducción"
@@ -592,7 +626,7 @@ export const ExerciseMediaPlayer: React.FC<ExerciseMediaPlayerProps> = ({
 
   return (
     <div className={`space-y-3 ${className}`}>
-      {renderVisualStage(false)}
+      {fullscreen && has3d ? <div className={compact ? 'h-[205px]' : 'h-[262px]'} /> : renderVisualStage(false)}
       {renderControls(false)}
 
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">

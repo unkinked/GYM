@@ -25,6 +25,7 @@ import { Card } from '@/design-system/Card';
 import { ExerciseIllustration } from '@/design-system/ExerciseIllustration';
 import { ExerciseMediaPlayer } from '@/components/exercise-media/ExerciseMediaPlayer';
 import { findExerciseMedia } from '@/data/mediaManifest';
+import { motionForExercise } from '@/motion/motionLookup';
 import { Input } from '@/design-system/Input';
 import { catalogRepo } from '@/repositories/catalogRepo';
 import { workoutRepo } from '@/repositories/workoutRepo';
@@ -34,6 +35,9 @@ import { formatWeightWithUnit } from '@/utils/weights';
 
 interface ExerciseLibraryScreenProps {
   onSelectExercise?: (exercise: Exercise) => void;
+  /** Abre directamente la ficha de este ejercicio. */
+  initialExerciseId?: string;
+  initialMuscleIds?: string[];
 }
 
 const CLASS_LABELS: Record<ExerciseClassification, string> = {
@@ -47,11 +51,13 @@ const CLASS_LABELS: Record<ExerciseClassification, string> = {
 
 export const ExerciseLibraryScreen: React.FC<ExerciseLibraryScreenProps> = ({
   onSelectExercise,
+  initialExerciseId,
+  initialMuscleIds = [],
 }) => {
   const { popSubView, showToast, bumpDataVersion } = useAppStore();
 
   const [query, setQuery] = useState('');
-  const [muscleId, setMuscleId] = useState<string | null>(null);
+  const [muscleIds, setMuscleIds] = useState<string[]>(initialMuscleIds);
   const [equipmentId, setEquipmentId] = useState<string | null>(null);
   const [quickFilter, setQuickFilter] = useState<'all' | 'favorites' | 'recent' | 'custom' | 'excluded'>('all');
 
@@ -94,7 +100,7 @@ export const ExerciseLibraryScreen: React.FC<ExerciseLibraryScreenProps> = ({
   const loadExercises = async () => {
     const list = await catalogRepo.searchExercises({
       query,
-      muscleId,
+      muscleIds,
       equipmentId,
       onlyFavorites: quickFilter === 'favorites',
       onlyCustom: quickFilter === 'custom',
@@ -116,7 +122,19 @@ export const ExerciseLibraryScreen: React.FC<ExerciseLibraryScreenProps> = ({
   useEffect(() => {
     void loadExercises();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, muscleId, equipmentId, quickFilter, recentIds]);
+  }, [query, muscleIds, equipmentId, quickFilter, recentIds]);
+
+  useEffect(() => {
+    if (!initialExerciseId) return;
+    void catalogRepo.listExercises().then((all) => {
+      const ex = all.find((e) => e.id === initialExerciseId);
+      if (ex) void openDetail(ex);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialExerciseId]);
+
+  const toggleMuscle = (id: string) =>
+    setMuscleIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
 
   const muscleMap = new Map(muscles.map((m) => [m.id, m]));
   const equipMap = new Map(equipment.map((e) => [e.id, e]));
@@ -228,13 +246,14 @@ export const ExerciseLibraryScreen: React.FC<ExerciseLibraryScreenProps> = ({
         ))}
       </div>
 
-      {/* Filtro por músculo */}
+      {/* Filtro por músculo: se pueden combinar varios */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
         <button
           type="button"
-          onClick={() => setMuscleId(null)}
+          aria-pressed={muscleIds.length === 0}
+          onClick={() => setMuscleIds([])}
           className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border whitespace-nowrap cursor-pointer ${
-            muscleId === null
+            muscleIds.length === 0
               ? 'bg-[#1D2126] text-[#C2FF47] border-[#C2FF47]/40'
               : 'bg-[#15181C] text-[#98A2B3] border-[#292E35]'
           }`}
@@ -245,9 +264,10 @@ export const ExerciseLibraryScreen: React.FC<ExerciseLibraryScreenProps> = ({
           <button
             key={m.id}
             type="button"
-            onClick={() => setMuscleId(muscleId === m.id ? null : m.id)}
+            aria-pressed={muscleIds.includes(m.id)}
+            onClick={() => toggleMuscle(m.id)}
             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border whitespace-nowrap cursor-pointer ${
-              muscleId === m.id
+              muscleIds.includes(m.id)
                 ? 'bg-[#1D2126] text-[#C2FF47] border-[#C2FF47]/40'
                 : 'bg-[#15181C] text-[#98A2B3] border-[#292E35]'
             }`}
@@ -288,6 +308,9 @@ export const ExerciseLibraryScreen: React.FC<ExerciseLibraryScreenProps> = ({
 
       {/* Listado de ejercicios */}
       <div className="space-y-2">
+        {exercises.length === 0 && (
+          <p className="py-6 text-center text-[13px] text-[#98A2B3]">Ningún ejercicio coincide con esos filtros.</p>
+        )}
         {exercises.map((ex) => {
           const m = ex.primaryMuscleId ? muscleMap.get(ex.primaryMuscleId) : undefined;
           const eq = ex.equipmentId ? equipMap.get(ex.equipmentId) : undefined;
@@ -323,7 +346,7 @@ export const ExerciseLibraryScreen: React.FC<ExerciseLibraryScreenProps> = ({
                   <span>{m?.name ?? 'General'}</span>
                   <span>·</span>
                   <span>{eq?.name ?? 'Equipo'}</span>
-                  {findExerciseMedia(ex.id) && <Badge tone="accent">Demo 3D</Badge>}
+                  {(motionForExercise(ex) || findExerciseMedia(ex.id)) && <Badge tone="accent">Demo 3D</Badge>}
                   {ex.isCustom && <Badge tone="info">Propio</Badge>}
                 </div>
               </div>

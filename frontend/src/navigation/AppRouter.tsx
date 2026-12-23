@@ -32,9 +32,9 @@ export const AppRouter: React.FC = () => {
       case 'routine-editor':
         return <RoutineEditorScreen routineId={subView.routineId} initialDayId={subView.dayId} />;
       case 'exercise-library':
-        return <ExerciseLibraryScreen />;
+        return <ExerciseLibraryScreen initialExerciseId={subView.initialExerciseId} initialMuscleIds={subView.initialMuscleIds} />;
       case 'muscle-map':
-        return <MuscleMapScreen initialMuscleSlug={subView.initialMuscleSlug} />;
+        return <MuscleMapScreen initialMuscleSlug={subView.initialMuscleSlug} initialRegions={subView.initialRegions} />;
       case 'pre-workout':
         return <PreWorkoutScreen draft={subView.draft} />;
       case 'warmup':

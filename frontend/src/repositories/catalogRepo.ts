@@ -32,7 +32,8 @@ export const catalogRepo = {
 
   async searchExercises(params: {
     query?: string;
-    muscleId?: string | null;
+    /** Ejercicios de cualquiera de estos músculos; vacío = todos. */
+    muscleIds?: string[];
     equipmentId?: string | null;
     onlyFavorites?: boolean;
     onlyCustom?: boolean;
@@ -50,7 +51,7 @@ export const catalogRepo = {
       if (params.onlyExcluded && cls !== 'excluded') return false;
       if (params.onlyFavorites && cls !== 'favorite') return false;
       if (params.onlyCustom && !ex.isCustom) return false;
-      if (params.muscleId && ex.primaryMuscleId !== params.muscleId) return false;
+      if (params.muscleIds?.length && !(ex.primaryMuscleId && params.muscleIds.includes(ex.primaryMuscleId))) return false;
       if (params.equipmentId && ex.equipmentId !== params.equipmentId) return false;
       if (q) {
         const inName = normalizeText(ex.name).includes(q);

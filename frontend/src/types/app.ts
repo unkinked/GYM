@@ -23,8 +23,8 @@ export interface PreWorkoutDraft {
 export type SubView =
   | { type: 'none' }
   | { type: 'routine-editor'; routineId: UUID; dayId?: UUID }
-  | { type: 'exercise-library'; selectFor?: 'routine' | 'workout' | 'swap'; targetId?: string; initialMuscleId?: string }
-  | { type: 'muscle-map'; initialMuscleSlug?: string }
+  | { type: 'exercise-library'; selectFor?: 'routine' | 'workout' | 'swap'; targetId?: string; initialExerciseId?: UUID; initialMuscleIds?: UUID[] }
+  | { type: 'muscle-map'; initialMuscleSlug?: string; initialRegions?: string[] }
   | { type: 'pre-workout'; draft: PreWorkoutDraft }
   | { type: 'warmup'; draft: PreWorkoutDraft; preset: WarmupPreset; customMinutes?: number }
   | { type: 'cooldown'; workoutTitle: string; muscleSlugs: string[]; onFinishMeta: { energy: number | null; fatigue: number | null; difficulty: number | null; notes: string | null } }

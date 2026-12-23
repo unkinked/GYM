@@ -75,7 +75,7 @@ if (config.REMOTE_ENABLED === 'true') {
   const remote = await buildApp({ config, db, surface: 'remote', startBackgroundJobs: false, server: ctx, logger: true });
   apps.push(remote.app);
   await remote.app.listen({ host: '127.0.0.1', port: config.REMOTE_PORT });
-  surfaces.push({ surface: 'remote', url: config.PUBLIC_URL || `http://127.0.0.1:${config.REMOTE_PORT}`, listening: true, tls: Boolean(config.PUBLIC_URL), note: `ngrok debe apuntar a 127.0.0.1:${config.REMOTE_PORT}` });
+  surfaces.push({ surface: 'remote', url: config.PUBLIC_URL || `http://127.0.0.1:${config.REMOTE_PORT}`, listening: true, tls: Boolean(config.PUBLIC_URL), note: `el túnel (Tailscale Funnel o ngrok) debe apuntar a 127.0.0.1:${config.REMOTE_PORT}` });
 }
 
 // Archivo de estado para los scripts de /server-tools (sin secretos)

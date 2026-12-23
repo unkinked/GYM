@@ -11,6 +11,8 @@ export interface MuscleMapProps {
   secondarySlugs?: string[];
   stabilizerSlugs?: string[];
   selectedRegion?: AnatomyRegionId | null;
+  /** Varias regiones seleccionadas a la vez; tiene prioridad sobre `selectedRegion`. */
+  selectedRegions?: AnatomyRegionId[];
   orientation?: BodyOrientation;
   onOrientationChange?: (o: BodyOrientation) => void;
   onSelectRegion?: (regionId: AnatomyRegionId) => void;
@@ -25,6 +27,7 @@ export const MuscleMap: React.FC<MuscleMapProps> = ({
   secondarySlugs = [],
   stabilizerSlugs = [],
   selectedRegion = null,
+  selectedRegions = selectedRegion ? [selectedRegion] : [],
   orientation,
   onOrientationChange,
   onSelectRegion,
@@ -45,7 +48,7 @@ export const MuscleMap: React.FC<MuscleMapProps> = ({
         primarySlugs={primarySlugs}
         secondarySlugs={secondarySlugs}
         stabilizerSlugs={stabilizerSlugs}
-        selectedRegion={selectedRegion}
+        selectedRegions={selectedRegions}
         orientation={orientation}
         onOrientationChange={onOrientationChange}
         onSelectRegion={onSelectRegion}
@@ -59,11 +62,12 @@ export const MuscleMap: React.FC<MuscleMapProps> = ({
       {showQuickChips && onSelectRegion && (
         <div className="w-full flex flex-wrap justify-center gap-1.5 pt-0.5">
           {visibleRegions.map((r) => {
-            const active = selectedRegion === r.id;
+            const active = selectedRegions.includes(r.id);
             return (
               <button
                 key={r.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onSelectRegion(r.id)}
                 className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
                   active
